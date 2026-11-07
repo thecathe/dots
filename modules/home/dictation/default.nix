@@ -113,9 +113,51 @@
     ${lib.concatMapStringsSep "\n" (l: "    " + l) binds}
     }
   '';
+
+  logLines = import ./log-lines.nix;
+
+  # Follows the daemon's log and raises a notification when a dictation did not
+  # reach the window. voxtype itself says nothing about where text went: its
+  # "Transcribed" popup appears for typed and copied text alike, and when every
+  # method fails it only logs an error. The lines it reacts to are in log-lines.nix.
+  # The unit to follow is the first argument, so a copy under another name can be
+  # tested. It matches on _SYSTEMD_USER_UNIT, the unit's own processes, and not on
+  # `journalctl --unit`: that also returns systemd's "Started ..." message about the
+  # unit, which carries the unit's whole command line.
+  noticeScript = pkgs.writeShellScript "voxtype-fallback-notice" ''
+    export PATH=${lib.makeBinPath [pkgs.systemd pkgs.libnotify]}
+    set -o pipefail
+    journalctl --user --follow --lines 0 --output cat "_SYSTEMD_USER_UNIT=''${1:-voxtype.service}" \
+      | while IFS= read -r line; do
+          case $line in
+            *${lib.escapeShellArg logLines.clipboard.text}*)
+              notify-send --app-name Dictation --icon edit-paste \
+                "Your dictation is on the clipboard" \
+                "It was not typed into the window. Paste it with Ctrl+V."
+              ;;
+            *${lib.escapeShellArg logLines.failed.text}*)
+              notify-send --app-name Dictation --icon dialog-error --urgency critical \
+                "Your dictation was lost" \
+                "It could neither be typed nor copied. See: journalctl --user -u voxtype"
+              ;;
+          esac
+        done
+  '';
 in {
   options.dots.dictation = {
     enable = lib.mkEnableOption "offline voice dictation (voxtype with a Parakeet model)";
+
+    notifyOnFallback = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Show a notification when a dictation could not be typed and went to the
+        clipboard instead ("paste it with Ctrl+V"), and a critical one when it was
+        lost altogether. This needs the extra user service voxtype-fallback-notice,
+        which watches the daemon's log. With `output.mode` set to something other
+        than "type" there is no fallback, and the service is not created.
+      '';
+    };
 
     package = lib.mkOption {
       type = lib.types.package;
@@ -333,6 +375,21 @@ in {
         # killed outright; a marker left behind would make the next Mod+D only clear it.
         ExecStopPost = "${pkgs.coreutils}/bin/rm -f %t/${runtimeSubdir}/session";
       };
+    };
+
+    systemd.user.services.voxtype-fallback-notice = lib.mkIf (cfg.notifyOnFallback && (cfg.settings.output.mode or "type") == "type") {
+      Unit = {
+        Description = "voxtype: say when a dictation went to the clipboard";
+        After = ["graphical-session.target"];
+        PartOf = ["graphical-session.target"];
+      };
+      Service = {
+        ExecStart = "${noticeScript} voxtype.service";
+        # journalctl only ends if the journal does; start following again.
+        Restart = "always";
+        RestartSec = 5;
+      };
+      Install.WantedBy = ["graphical-session.target"];
     };
 
     wayland.windowManager.niri.extraConfig = ''

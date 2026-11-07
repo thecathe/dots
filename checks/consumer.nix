@@ -137,6 +137,16 @@
         }
       ]).config;
     off = (consumerConfig [dictationModule]).config;
+    quiet =
+      (consumerConfig [
+        dictationModule
+        {
+          dots.dictation = {
+            enable = true;
+            notifyOnFallback = false;
+          };
+        }
+      ]).config;
     settings = on.dots.dictation.settings;
   in
     assert lib.assertMsg (settings.engine == "parakeet" && settings.parakeet.model_type == "tdt")
@@ -161,9 +171,33 @@
     "consumer-dictation: no config file is installed";
     assert lib.assertMsg (lib.hasInfix "dictation-binds.kdl" on.wayland.windowManager.niri.extraConfig)
     "consumer-dictation: niri does not include the bind file";
-    assert lib.assertMsg (!(off.systemd.user.services ? voxtype) && !(off.xdg.configFile ? "voxtype/config.toml") && !(lib.hasInfix "dictation" off.wayland.windowManager.niri.extraConfig))
+    assert lib.assertMsg (!(off.systemd.user.services ? voxtype) && !(off.systemd.user.services ? voxtype-fallback-notice) && !(off.xdg.configFile ? "voxtype/config.toml") && !(lib.hasInfix "dictation" off.wayland.windowManager.niri.extraConfig))
     "consumer-dictation: the disabled module still adds a unit, a config file or a niri include";
+    # The fallback notice: on by default; not created when there is no fallback
+    # (output.mode is not "type") or when switched off.
+    assert lib.assertMsg (on.systemd.user.services ? voxtype-fallback-notice)
+    "consumer-dictation: no fallback notice service by default";
+    assert lib.assertMsg (!(custom.systemd.user.services ? voxtype-fallback-notice))
+    "consumer-dictation: a fallback notice service exists although output.mode is \"clipboard\" (there is no fallback)";
+    assert lib.assertMsg (!(quiet.systemd.user.services ? voxtype-fallback-notice))
+    "consumer-dictation: dots.dictation.notifyOnFallback = false still creates the service";
       check "consumer-dictation-evaluates" [dictationModule {dots.dictation.enable = true;}];
+
+  # The fallback notice reacts to two lines in voxtype's log (log-lines.nix). Fail
+  # if the voxtype in use no longer contains them in its source, as a nixpkgs update
+  # that rewords one would otherwise silently turn the notification off.
+  dictationLogLines = let
+    lib = inputs.nixpkgs.lib;
+    lines = import "${dots}/modules/home/dictation/log-lines.nix";
+    src = (consumerConfig [dictationModule {dots.dictation.enable = true;}]).config.dots.dictation.package.src;
+  in
+    pkgs.runCommand "consumer-dictation-log-lines" {} ''
+      ${lib.concatMapStringsSep "\n" (l: ''
+        grep -qF ${lib.escapeShellArg l.text} ${src}/${l.file} \
+          || { echo "voxtype's source no longer has: ${l.text} (in ${l.file})"; exit 1; }
+      '') (lib.attrValues lines)}
+      touch $out
+    '';
 
   # The flameshot module imported by path on its own. Enabled, it must run the
   # daemon as a user unit (a short-lived `flameshot gui` would take the pins and
@@ -671,6 +705,8 @@ in {
   consumer-dictation = dictationConsumer;
   # Its continuous-dictation half: hook, separator, session unit and binds.
   consumer-dictation-session = dictationSessionConsumer;
+  # ... and the voxtype log lines it relies on, checked against voxtype's source.
+  consumer-dictation-log-lines = dictationLogLines;
   # The dictation bar indicator next to it, with DMS's plugin options stubbed.
   consumer-dictation-widget = dictationWidgetConsumer;
   # The flameshot module alone, by path.
