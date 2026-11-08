@@ -256,6 +256,15 @@ in {
       # With a toggle bind and no window of its own, a short sound on start, stop
       # and finish is the only sign that anything happened.
       audio.feedback.enabled = lib.mkDefault true;
+      # How long one recording may run before voxtype stops it and types what it has.
+      # voxtype's own limit is 60 s. 3 minutes is safe on this CPU: the model reads the
+      # whole recording in one pass, and 180 s took 16 s and 2.8 GB at peak (360 s took
+      # 57 s and 5.3 GB: the cost grows faster than the length), with the text complete
+      # and in order. The cost of a longer limit is on the other side: the daemon cannot
+      # record while it transcribes and types, so a recording cut at the limit leaves
+      # about a fifth of its own length (typing is the larger part) in which nothing is
+      # heard. See the devlog entry dots/voice-dictation.md, "Continuous dictation".
+      audio.max_duration_secs = lib.mkDefault 180;
       # voxtype's recording overlay is on by default, but this build ships only
       # the Quickshell frontend's binary, not the QML it needs: the daemon starts
       # it, it exits at once, and after three tries voxtype logs an ERROR and gives

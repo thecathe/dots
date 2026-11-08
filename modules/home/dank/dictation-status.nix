@@ -17,8 +17,8 @@
 
   # How long voxtype lets one recording run before it stops it and transcribes what it
   # has, which the widget shows progress towards. Read from the very settings the
-  # daemon's config file is generated from, so the two cannot disagree; voxtype's own
-  # default (60) applies when no host sets audio.max_duration_secs.
+  # daemon's config file is generated from, so the two cannot disagree. The dictation
+  # module sets it (180); voxtype's own default (60) is the fallback if it is imported alone.
   maxDurationSecs = lib.attrByPath ["audio" "max_duration_secs"] 60 cfg.settings;
 in {
   config = lib.mkIf (cfg.enable && config.dots.dank.enable) {

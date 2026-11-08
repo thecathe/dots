@@ -429,7 +429,7 @@
         {
           dots.dictation = {
             enable = true;
-            settings.audio.max_duration_secs = 180;
+            settings.audio.max_duration_secs = 90;
           };
         }
       ]).config;
@@ -453,9 +453,9 @@
     "consumer-dictation-widget: the plugin is installed although dictation is off";
     assert lib.assertMsg inABar
     "consumer-dictation-widget: no bar in settings.json lists the dictationStatus widget";
-    assert lib.assertMsg (plugin.settings.maxDurationSecs == 60)
-    "consumer-dictation-widget: with no host setting, the widget is not told voxtype's default limit of 60 s (${builtins.toJSON plugin.settings.maxDurationSecs})";
-    assert lib.assertMsg (customPlugin.settings.maxDurationSecs == 180 && custom.dots.dictation.settings.audio.max_duration_secs == customPlugin.settings.maxDurationSecs)
+    assert lib.assertMsg (plugin.settings.maxDurationSecs == 180)
+    "consumer-dictation-widget: with no host setting, the widget is not told the module's default limit of 180 s (${builtins.toJSON plugin.settings.maxDurationSecs})";
+    assert lib.assertMsg (customPlugin.settings.maxDurationSecs == 90 && custom.dots.dictation.settings.audio.max_duration_secs == customPlugin.settings.maxDurationSecs)
     "consumer-dictation-widget: a host's audio.max_duration_secs does not reach the widget, or disagrees with the daemon's config";
       check "consumer-dictation-widget-evaluates" modulesOn;
 

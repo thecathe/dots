@@ -9,7 +9,7 @@
 #
 # A session is voxtype recording again every time it finishes typing a chunk. voxtype
 # itself stops a recording only on request, at its length limit (audio.max_duration_secs,
-# 60 s) or when cancelled, so the supervisor watches `voxtype status --follow` and, each
+# 3 minutes here) or when cancelled, so the supervisor watches `voxtype status --follow` and, each
 # time the daemon goes idle, starts the next chunk. It runs in a unit of its own so the
 # journal shows what it decided and systemd stops it, follower included, with the daemon.
 #
