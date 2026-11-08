@@ -35,6 +35,12 @@
 #            while idle, pulses red while recording, becomes a waveform while the
 #            speech is transcribed, and warns when the daemon is down. It runs
 #            `voxtype status --follow`, so it needs no setting of its own.
+#   continuous sessions  Mod+Shift+D keeps dictating, chunk after chunk, until it is
+#            pressed again; Mod+Ctrl+D types what has been said so far and goes on
+#            listening (a pause point); Mod+D, pressed during a session, ends it.
+#            session.nix and dictation-ctl.sh say how, and why a silent chunk ends
+#            the session. Needs the output hook set below (it tells the supervisor
+#            that a chunk produced text) and a separator between chunks.
 #
 # The text goes to whichever window has focus when transcription finishes, so
 # keep the target focused. (A VS Code extension that takes text for its own editor
@@ -64,17 +70,47 @@
 
   configFile = tomlFormat.generate "voxtype-config.toml" cfg.settings;
 
+  session = cfg.session;
+
+  # Where the daemon's output hook and dictation-ctl meet, under $XDG_RUNTIME_DIR.
+  runtimeSubdir = "dictation";
+  ctl = pkgs.callPackage ./session.nix {
+    voxtype = cfg.package;
+    subdir = runtimeSubdir;
+  };
+  ctlBin = "${ctl}/bin/dictation-ctl";
+
+  # Run by the daemon just before it types text (and only then: not for silence,
+  # not for a cancel), so the supervisor can tell a chunk that produced text from
+  # one that did not. voxtype's state is `transcribing` either way.
+  typedHook = "${pkgs.coreutils}/bin/mkdir -p \"$XDG_RUNTIME_DIR/${runtimeSubdir}\" && ${pkgs.coreutils}/bin/touch \"$XDG_RUNTIME_DIR/${runtimeSubdir}/typed\"";
+
   # Added to niri's config the way gsr-binds.kdl is: binds in an included file
   # are merged into the main `binds` block (a second block in config.kdl itself
   # would be an error).
   #   repeat=false  holding the key would otherwise toggle again and again
   # allow-inhibiting is left at its default (true), so a game or remote desktop
   # that asks niri to stop processing shortcuts also stops dictation.
+  # With sessions on, Mod+D goes through dictation-ctl, which does exactly what
+  # `voxtype record toggle` does unless a session is running (then it ends it).
+  bindLine = key: title: argv: ''${key} repeat=false hotkey-overlay-title="${title}" { spawn ${lib.concatMapStringsSep " " (a: ''"${a}"'') argv}; }'';
+  binds =
+    [
+      (bindLine cfg.bind "Dictation: start/stop" (
+        if session.enable
+        then [ctlBin "dictate"]
+        else [voxtype "record" "toggle"]
+      ))
+    ]
+    ++ lib.optionals session.enable [
+      (bindLine session.bind "Dictation: continuous session on/off" [ctlBin "session"])
+      (bindLine session.commitBind "Dictation: type what I have said, keep listening" [ctlBin "commit"])
+    ];
   bindsFile = pkgs.writeText "dictation-binds.kdl" ''
     // Voice dictation (modules/home/dictation). Start/stop dictating into the
     // focused window.
     binds {
-        ${cfg.bind} repeat=false hotkey-overlay-title="Dictation: start/stop" { spawn "${voxtype}" "record" "toggle"; }
+    ${lib.concatMapStringsSep "\n" (l: "    " + l) binds}
     }
   '';
 in {
@@ -130,6 +166,50 @@ in {
       '';
     };
 
+    separator = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = " ";
+      description = ''
+        Text typed after every dictation (voxtype's `output.append_text`). Without it
+        a dictation is glued to the next one ("...market.Then..."). voxtype has no
+        way to add it for continuous sessions only, so it applies to every dictation,
+        plain Mod+D ones included. `null` leaves voxtype's default (nothing).
+      '';
+    };
+
+    session = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = ''
+          Continuous dictation: a key that keeps dictating, chunk after chunk, until
+          pressed again, and a key that types what has been said so far and goes on
+          listening (see dictation-ctl.sh). Mod+D then goes through the same script,
+          so that pressing it during a session ends the session; outside one it does
+          exactly what `voxtype record toggle` does. This takes over voxtype's
+          `output.pre_output_command` (the supervisor learns from it that a chunk
+          produced text), so a host that sets its own has to turn this off.
+        '';
+      };
+
+      bind = lib.mkOption {
+        type = lib.types.str;
+        default = "Mod+Shift+D";
+        description = "The niri key that starts a continuous session, or ends the running one.";
+      };
+
+      commitBind = lib.mkOption {
+        type = lib.types.str;
+        default = "Mod+Ctrl+D";
+        description = ''
+          The niri key that stops the current recording, so that what has been said
+          so far is typed, without ending a session: the next chunk starts as soon as
+          the typing is done. It is a pause point, for cutting a long dictation at a
+          natural break instead of in the middle of a sentence at the length limit.
+        '';
+      };
+    };
+
     settings = lib.mkOption {
       type = tomlFormat.type;
       default = {};
@@ -160,10 +240,19 @@ in {
       # its key. The niri bind owns the key.
       hotkey.enabled = lib.mkDefault false;
       # See the top of this file for why dotool, and why not wtype as a fallback.
-      output = {
-        driver_order = lib.mkDefault ["dotool" "clipboard"];
-        dotool_xkb_layout = lib.mkDefault cfg.keyboardLayout;
-      };
+      output =
+        {
+          driver_order = lib.mkDefault ["dotool" "clipboard"];
+          dotool_xkb_layout = lib.mkDefault cfg.keyboardLayout;
+        }
+        // lib.optionalAttrs (cfg.separator != null) {
+          append_text = lib.mkDefault cfg.separator;
+        }
+        # No mkDefault: two different hooks cannot both run, and a host's own hook
+        # would silently stop sessions from continuing, so a clash fails the build.
+        // lib.optionalAttrs session.enable {
+          pre_output_command = typedHook;
+        };
       # With a toggle bind and no window of its own, a short sound on start, stop
       # and finish is the only sign that anything happened.
       audio.feedback.enabled = lib.mkDefault true;
@@ -198,6 +287,17 @@ in {
         RestartSec = 5;
       };
       Install.WantedBy = ["graphical-session.target"];
+    };
+
+    # Started by dictation-ctl on a key press, never at login: no Install section.
+    # Restarting or stopping the daemon (a new config, a rebuild) ends the session.
+    systemd.user.services.voxtype-session = lib.mkIf session.enable {
+      Unit = {
+        Description = "voxtype: continuous dictation session";
+        After = ["voxtype.service"];
+        PartOf = ["voxtype.service"];
+      };
+      Service.ExecStart = "${ctlBin} supervise";
     };
 
     wayland.windowManager.niri.extraConfig = ''
