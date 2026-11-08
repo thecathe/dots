@@ -213,6 +213,7 @@
       // import ./checks/flameshot-screen.nix {inherit inputs;}
       // import ./checks/check-each.nix {inherit inputs;}
       // import ./checks/options-reference.nix {inherit inputs optionsDoc;}
+      // import ./checks/dictation-ctl.nix {inherit inputs;}
       // {
         formatting = inputs.nixpkgs.legacyPackages.x86_64-linux.runCommand "formatting" {} ''
           ${alejandra}/bin/alejandra --check --quiet ${inputs.self} && touch $out
