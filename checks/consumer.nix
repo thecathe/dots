@@ -353,6 +353,9 @@
     };
     ownHook = mk {dots.dictation.settings.output.pre_output_command = "true";};
     hostSeparator = mk {dots.dictation.settings.output.append_text = "\n";};
+    plainTyping = mk {dots.dictation.typeDelayMs = null;};
+    slowTyping = mk {dots.dictation.typeDelayMs = 4;};
+    hostDelay = mk {dots.dictation.settings.output.type_delay_ms = 3;};
     out = on.dots.dictation.settings.output;
     unit = on.systemd.user.services.voxtype-session;
     extra = c: c.wayland.windowManager.niri.extraConfig;
@@ -375,6 +378,10 @@
     "consumer-dictation-session: separator = null still sets append_text";
     assert lib.assertMsg (hostSeparator.dots.dictation.settings.output.append_text == "\n")
     "consumer-dictation-session: a host's own append_text does not replace the default";
+    assert lib.assertMsg (out.type_delay_ms == 1)
+    "consumer-dictation-session: dotool is not told to type fast by default (type_delay_ms)";
+    assert lib.assertMsg (!(plainTyping.dots.dictation.settings.output ? type_delay_ms) && slowTyping.dots.dictation.settings.output.type_delay_ms == 4 && hostDelay.dots.dictation.settings.output.type_delay_ms == 3)
+    "consumer-dictation-session: typeDelayMs = null still sets a delay, the option is ignored, or a host's own type_delay_ms does not replace it";
     assert lib.assertMsg (!(builtins.tryEval (builtins.deepSeq ownHook.dots.dictation.settings true)).success)
     "consumer-dictation-session: a host's own pre_output_command and the session hook did not clash (the session would silently stop continuing)";
       pkgs.runCommand "consumer-dictation-session" {

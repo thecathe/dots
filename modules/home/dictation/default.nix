@@ -166,6 +166,24 @@ in {
       '';
     };
 
+    typeDelayMs = lib.mkOption {
+      type = lib.types.nullOr (lib.types.ints.between 1 100);
+      default = 1;
+      example = 4;
+      description = ''
+        How long dotool waits per character, in milliseconds, between and during key
+        presses (voxtype's `output.type_delay_ms`, which sets dotool's `typedelay`
+        and `typehold`). dotool's own defaults are 2 and 8 ms, about 10 ms a
+        character or 100 characters a second; 1 makes it about 2 ms a character, five
+        times faster. That matters because the daemon cannot record while it types, so
+        typing is the larger part of the gap after a long dictation (32 s for 3,000
+        characters at the default speed). The risk is an application that loses or
+        reorders keys when they come that fast; Electron apps such as VS Code are the
+        likeliest, and only a live test shows it (see the devlog entry). Raise it if
+        text arrives damaged. `null` keeps dotool's defaults.
+      '';
+    };
+
     separator = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = " ";
@@ -247,6 +265,9 @@ in {
         }
         // lib.optionalAttrs (cfg.separator != null) {
           append_text = lib.mkDefault cfg.separator;
+        }
+        // lib.optionalAttrs (cfg.typeDelayMs != null) {
+          type_delay_ms = lib.mkDefault cfg.typeDelayMs;
         }
         # No mkDefault: two different hooks cannot both run, and a host's own hook
         # would silently stop sessions from continuing, so a clash fails the build.
