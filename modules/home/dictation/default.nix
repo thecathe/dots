@@ -297,7 +297,12 @@ in {
         After = ["voxtype.service"];
         PartOf = ["voxtype.service"];
       };
-      Service.ExecStart = "${ctlBin} supervise";
+      Service = {
+        ExecStart = "${ctlBin} supervise";
+        # The supervisor removes its marker when it is stopped, but not when it is
+        # killed outright; a marker left behind would make the next Mod+D only clear it.
+        ExecStopPost = "${pkgs.coreutils}/bin/rm -f %t/${runtimeSubdir}/session";
+      };
     };
 
     wayland.windowManager.niri.extraConfig = ''

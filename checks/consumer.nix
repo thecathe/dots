@@ -367,6 +367,8 @@
     "consumer-dictation-session: restarting the daemon would leave the session running against it";
     assert lib.assertMsg (!(unit ? Install))
     "consumer-dictation-session: the session unit would start at login";
+    assert lib.assertMsg (lib.hasSuffix "/bin/rm -f %t/dictation/session" (lib.concatStrings (lib.toList unit.Service.ExecStopPost)))
+    "consumer-dictation-session: a killed supervisor would leave its marker behind (the next Mod+D would only clear it)";
     assert lib.assertMsg (!(noSession.systemd.user.services ? voxtype-session) && !(noSession.dots.dictation.settings.output ? pre_output_command))
     "consumer-dictation-session: with sessions off there is still a session unit or a hook";
     assert lib.assertMsg (!(noSeparator.dots.dictation.settings.output ? append_text))
