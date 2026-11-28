@@ -32,16 +32,30 @@
 # focusing the ends of a run is enough, and why a view that is already right is left as it is
 # (the moves are only an animation wobble then).
 #
-# The focus moves are sent to niri's socket in one burst (socat), a millisecond apart, not as
-# separate `niri msg` calls: a Mod+Q pressed in the middle would otherwise close a neighbour.
+# The focus moves are sent to niri's socket in one burst (socat), not as separate `niri msg`
+# calls, which keeps them to a few milliseconds. In those a second Mod+Q would close whichever
+# neighbour the focus is passing (seen in a nested niri: one in 22 gaps between two quick
+# closes), so the burst is sent while holding a lock that niri-close-window, which Mod+Q runs,
+# also takes around its close: a close waits for the moves to be done, then closes the window
+# the focus is back on. A close that does not go through Mod+Q (the mouse, an app's own
+# button) is not covered.
 #
 # Not handled: a window closed without being focused (the void stays until the next focus
 # change); closing a floating window (Picture-in-Picture) also refocuses, which arranges the
 # view around the window niri focuses next all the same.
 
-debounce="${NIRI_CLOSE_VIEW_DEBOUNCE:-0.2}"
+# The quiet moment after a close before acting: short, since it is added to every close (the
+# window closing takes about 50 ms and the listener's own work about 40 more; 0.2 s here made
+# the whole thing about 290 ms, 0.02 s about 115). A second close inside it acts once, for the
+# last; a second close after it acts again, which is harmless.
+debounce="${NIRI_CLOSE_VIEW_DEBOUNCE:-0.02}"
 # Closes this long after the focus changed (microseconds) still count as that window's.
 window_us="${NIRI_CLOSE_VIEW_WINDOW_US:-200000}"
+
+# The lock niri-close-window (Mod+Q) also takes: held while the focus is moved, so that a
+# second close cannot land on a neighbour the focus is passing (see close-window.sh).
+lock_file="${XDG_RUNTIME_DIR:-/tmp}/niri-close-view.lock"
+exec 9>"$lock_file"
 
 focused="$(niri msg --json focused-window | jq -r '.id // empty')"
 prev_focused=""
@@ -53,6 +67,16 @@ overview=0
 now_us() { echo "${EPOCHREALTIME/./}"; }
 
 say() { echo "niri-close-view: $*" >&2; }
+
+# With NIRI_CLOSE_VIEW_DEBUG set, where the time goes between the close and the burst is
+# written to stderr (the journal, as a service): milliseconds since the close event.
+close_at=0
+dbg() {
+  if [ -n "${NIRI_CLOSE_VIEW_DEBUG:-}" ]; then
+    echo "niri-close-view: +$((($(now_us) - close_at) / 1000))ms $*" >&2
+  fi
+  return 0
+}
 
 # The focus moves to send for the window $1 after a close: nothing, or a burst for socat.
 plan() {
@@ -93,18 +117,29 @@ plan() {
 
 act() {
   local n=$focused burst now_focus
+  dbg "quiet: acting for window $n"
   [ "$overview" = 0 ] || return 0
   [ -n "$n" ] && [ "$n" != "$closed" ] || return 0
   burst="$(plan "$n")" || {
     say "could not work out what to do for window $n"
     return 0
   }
-  [ -n "$burst" ] || return 0
-  # still the focused window? (the debounce is short, but the user may have moved on)
+  if [ -z "$burst" ]; then
+    dbg "planned: nothing to do"
+    return 0
+  fi
+  dbg "planned"
+  # From the last look at the focus until niri has answered every move (socat returns when niri
+  # closes the connection, which it does after the last request), a close from niri-close-window
+  # waits. Still the focused window? (the quiet moment is short, but the user may have moved on)
+  flock 9
   now_focus="$(niri msg --json focused-window | jq -r '.id // empty')"
-  [ "$now_focus" = "$n" ] || return 0
-  printf '%s\n' "$burst" | socat -t 1 - "UNIX-CONNECT:${NIRI_SOCKET:?NIRI_SOCKET is not set}" >/dev/null ||
-    say "could not reach niri's socket"
+  if [ "$now_focus" = "$n" ]; then
+    printf '%s\n' "$burst" | socat -t 1 - "UNIX-CONNECT:${NIRI_SOCKET:?NIRI_SOCKET is not set}" >/dev/null ||
+      say "could not reach niri's socket"
+    dbg "sent"
+  fi
+  flock -u 9
 }
 
 handle() {
@@ -127,6 +162,7 @@ handle() {
       # just given the focus to another one
       if [ "$id" = "$focused" ] || { [ "$id" = "$prev_focused" ] && [ $((t - focus_at)) -lt "$window_us" ]; }; then
         closed=$id
+        if [ "$pending" = 0 ]; then close_at=$t; fi
         pending=1
       fi
     fi

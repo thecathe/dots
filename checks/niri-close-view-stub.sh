@@ -7,7 +7,9 @@
 #                  are several (absent: none)
 #   windows.json, workspaces.json, outputs.json   what the queries print
 #   burst.log      what was sent to niri's socket: the lines the script wrote, one block
-#                  per connection, blocks separated by a line `--`
+#                  per connection (its arguments and whether the lock was held come first),
+#                  blocks separated by a line `--`
+#   closes.log     one line (the time, then "close-window") per close niri-close-window asked for
 #   calls.log      anything else the script asked of niri (it should ask for nothing but
 #                  queries: the moves go to the socket)
 dir=${STUB_DIR:?STUB_DIR is not set}
@@ -16,6 +18,9 @@ case "$(basename "$0")" in
 socat)
   {
     echo "args: $*"
+    # whether the lock niri-close-window waits on is held right now, by the script that is
+    # sending this burst
+    if flock -n "${XDG_RUNTIME_DIR:-/tmp}/niri-close-view.lock" true 2>/dev/null; then echo "lock: free"; else echo "lock: held"; fi
     cat
     echo "--"
   } >>"$dir/burst.log"
@@ -33,6 +38,7 @@ niri)
   "msg --json windows") cat "$dir/windows.json" ;;
   "msg --json workspaces") cat "$dir/workspaces.json" ;;
   "msg --json outputs") cat "$dir/outputs.json" ;;
+  "msg action close-window") echo "$EPOCHREALTIME close-window" >>"$dir/closes.log" ;;
   "msg --json focused-window")
     if [ ! -e "$dir/asked" ]; then
       touch "$dir/asked"

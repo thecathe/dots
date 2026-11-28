@@ -14,7 +14,7 @@
 }:
 pkgs.writeShellApplication {
   name = "niri-close-view";
-  runtimeInputs = [niri socat pkgs.jq pkgs.coreutils];
+  runtimeInputs = [niri socat pkgs.jq pkgs.coreutils pkgs.util-linux];
   runtimeEnv.NIRI_GAPS = gaps;
   text = builtins.readFile ./close-view.sh;
 }

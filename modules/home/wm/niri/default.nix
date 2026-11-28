@@ -57,6 +57,13 @@
     niri = config.wayland.windowManager.niri.package;
     gaps = niriGaps;
   };
+
+  # Bound to Mod+Q in config.kdl in place of close-window: the same close, but never in the
+  # middle of niri-close-view's focus moves (see close-window.sh).
+  niriCloseWindow = import ./close-window.nix {
+    inherit pkgs;
+    niri = config.wayland.windowManager.niri.package;
+  };
 in {
   options.dots.niri.enable = lib.mkEnableOption "the niri window manager configuration" // {default = true;};
 
@@ -255,6 +262,7 @@ in {
       niriDmsOutputs
       niriFirefoxReopen
       niriCloseView
+      niriCloseWindow
     ];
   };
 }
