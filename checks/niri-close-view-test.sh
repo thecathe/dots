@@ -23,8 +23,8 @@ check() { # check NAME CONDITION-COMMAND...
   if "$@"; then ok "$name"; else bad "$name"; fi
 }
 
-LEFT='{"Action":{"FocusColumnLeft":{}}}'
-RIGHT='{"Action":{"FocusColumnRight":{}}}'
+# the moves niri-close-view sends: focus a column (1-based), and the window to come back to
+fc() { printf '{"Action":{"FocusColumn":{"index":%s}}}' "$1"; }
 back() { printf '{"Action":{"FocusWindow":{"id":%s}}}' "$1"; }
 
 # win ID COLUMN WIDTH [FLOATING] [TILE]: a window of workspace 3 in a column of that width
@@ -64,18 +64,42 @@ burst() { [ -f "$STUB_DIR/burst.log" ] && grep -v -e '^args:' -e '^--$' "$STUB_D
 bursts() { grep -c '^--$' "$STUB_DIR/burst.log" 2>/dev/null || true; }
 sent_nothing() { [ ! -s "$STUB_DIR/burst.log" ]; }
 one_burst_to_socket() { [ "$(bursts)" = 1 ] && grep -q '^args: .*UNIX-CONNECT:/stub.sock' "$STUB_DIR/burst.log"; }
-one_burst_for_13() { [ "$(bursts)" = 1 ] && [ "$(burst)" = "$(want "$RIGHT" "$LEFT" "$LEFT" "$(back 13)")" ]; }
+one_burst_for_13() { [ "$(bursts)" = 1 ] && [ "$(burst)" = "$(want "$(fc 4)" "$(fc 2)" "$(back 13)")" ]; }
+output_width() { jq --argjson w "$1" '.["DP-1"].logical.width = $w' "$STUB_DIR/outputs.json" >"$root/o" && mv "$root/o" "$STUB_DIR/outputs.json"; }
 want() { local s="" l; for l in "$@"; do s+="$l "; done; printf '%s' "${s% }"; }
 
-# 1. The void: five columns, three fit together. The focused window (99) closed, niri focused
-#    the one in column 3 (13), in the order niri sends them. Both neighbours fit with it, so
-#    both are brought in, the right one first and the left one last: the left one fills the void.
+# 1. Five columns, three fit together. The focused window (99) closed, niri focused the one in
+#    column 3 (13), in the order niri sends them. The run around it that fits is columns 2 to 4,
+#    neither end of the strip, so the right end and then the left end are brought into view.
 setup 620 620 620 620 620
 events "$(focus 99)" "$(focus 13)" "$(closed 99)"
 run 13
-check "void: exit 0" [ "$rc" = 0 ]
-check "void, all three fit: right, left, left, back to the window" \
-  [ "$(burst)" = "$(want "$RIGHT" "$LEFT" "$LEFT" "$(back 13)")" ]
+check "middle: exit 0" [ "$rc" = 0 ]
+check "middle, the run 2..4 fits: focus its right end, its left end, back to the window" \
+  [ "$(burst)" = "$(want "$(fc 4)" "$(fc 2)" "$(back 13)")" ]
+check "middle: one burst, to niri's own socket" one_burst_to_socket
+check "middle: nothing but queries asked of niri" [ ! -e "$STUB_DIR/calls.log" ]
+
+# 1b. The void itself, as seen in a nested niri: four columns of 264 on an output 934 wide (three
+#     fit, four do not), the last one closed and the one before it focused. The run is columns 2
+#     to 4, which ends the strip: the column before the run is focused (so it is at the left
+#     edge), then the last one, which scrolls the strip's end to the right edge.
+setup 264 264 264 264
+output_width 934
+events "$(focus 99)" "$(focus 14)" "$(closed 99)"
+run 14
+check "void (the nested niri case): the column before the run, the run's end, back to the window" \
+  [ "$(burst)" = "$(want "$(fc 1)" "$(fc 4)" "$(back 14)")" ]
+
+# 1c. The same strip with only three columns: the whole strip fits, so its ends are brought in
+#     and the view cannot have a void.
+setup 264 264 264
+output_width 934
+events "$(focus 99)" "$(focus 13)" "$(closed 99)"
+run 13
+check "a strip that fits whole: its right end, its left end, back" \
+  [ "$(burst)" = "$(want "$(fc 3)" "$(fc 1)" "$(back 13)")" ]
+
 check "void: one burst, to niri's own socket" one_burst_to_socket
 check "void: nothing but queries asked of niri" [ ! -e "$STUB_DIR/calls.log" ]
 
@@ -83,25 +107,29 @@ check "void: nothing but queries asked of niri" [ ! -e "$STUB_DIR/calls.log" ]
 setup 620 620 620 620 620
 events "$(focus 99)" "$(closed 99)" "$(focus 13)"
 run 13
-check "close before the focus change: the same burst" \
-  [ "$(burst)" = "$(want "$RIGHT" "$LEFT" "$LEFT" "$(back 13)")" ]
+check "close before the focus change: the same burst" one_burst_for_13
 
-# 3. The focused window is the first column: only its right neighbour; the last: only its left.
+# 3. The first column with the strip going on to its right: the column after its run is focused
+#    (so that column is in view at the right), then the first one, which puts the strip's start
+#    at the left edge. The last column: the mirror image, the case of a temporary window at the end.
 setup 620 620 620 620 620
 events "$(focus 99)" "$(focus 11)" "$(closed 99)"
 run 11
-check "first column: the right neighbour only" [ "$(burst)" = "$(want "$RIGHT" "$(back 11)")" ]
+check "first column: the column after the run, the first one, back" \
+  [ "$(burst)" = "$(want "$(fc 4)" "$(fc 1)" "$(back 11)")" ]
 setup 620 620 620 620 620
 events "$(focus 99)" "$(focus 15)" "$(closed 99)"
 run 15
-check "last column (the temporary window that was at the end): the left neighbour only" \
-  [ "$(burst)" = "$(want "$LEFT" "$(back 15)")" ]
+check "last column (the temporary window that was at the end): the column before the run, the last one, back" \
+  [ "$(burst)" = "$(want "$(fc 2)" "$(fc 5)" "$(back 15)")" ]
 
-# 4. Two fit together but not three: the left neighbour is wanted (the void), not the right one.
+# 4. Two fit together but not three: the run around the second column is 1..2, which starts the
+#    strip, so the column after it is focused and then the first.
 setup 900 900 900 900
 events "$(focus 99)" "$(focus 12)" "$(closed 99)"
 run 12
-check "two fit, three do not: the left neighbour only" [ "$(burst)" = "$(want "$LEFT" "$(back 12)")" ]
+check "two fit, three do not: the run 1..2 starts the strip" \
+  [ "$(burst)" = "$(want "$(fc 3)" "$(fc 1)" "$(back 12)")" ]
 
 # 5. A neighbour that cannot be in view with the window is left alone: a column as wide as the
 #    output (the portrait monitor's), a neighbour too wide, a lone column.
@@ -125,8 +153,8 @@ jq '. + [{"id": 21, "app_id": "x", "title": "t", "workspace_id": 3, "is_focused"
   "$STUB_DIR/windows.json" >"$root/w" && mv "$root/w" "$STUB_DIR/windows.json"
 events "$(focus 99)" "$(focus 21)" "$(closed 99)"
 run 21
-check "a window in the second tile of a column: its neighbours are the columns either side" \
-  [ "$(burst)" = "$(want "$RIGHT" "$LEFT" "$LEFT" "$(back 21)")" ]
+check "a window in the second tile of a column: the strip fits whole, so its ends are brought in" \
+  [ "$(burst)" = "$(want "$(fc 3)" "$(fc 1)" "$(back 21)")" ]
 
 # 7. Nothing to do: a floating window that is focused; a close of a window that was not the
 #    focused one; a focus that went nowhere; the overview open; a close long after the

@@ -1,7 +1,7 @@
 # niri-close-view
 #
-# When the focused window closes, bring the neighbours of the window niri focuses next into
-# view, and keep the focus on that window. Started once, by niri, for the whole session.
+# When the focused window closes, fill the view around the window niri focuses next with its
+# neighbours, and keep the focus on that window. Started once, by niri, for the whole session.
 #
 # Why: niri keeps the scroll position of a workspace when a column goes. The columns after
 # the closed one slide into its place, and if the strip then ends before the screen does, the
@@ -9,28 +9,34 @@
 # on the left. niri does restore the view when you close the window you have just opened, but
 # it forgets that as soon as the focus has been anywhere else in between (and with
 # focus-follows-mouse it has, since opening a window scrolls the others under a pointer that
-# stays where it was). By hand the fix is Mod+H, then Mod+L: the left neighbour is scrolled
-# into view and the focus comes back. That is all this does, once after a close.
+# stays where it was). By hand the fix is to focus columns further left until the void is
+# filled, then come back. That is what this does, once after a close.
 #
 # What: the events of niri's event stream say when the focused window was closed (niri emits
 # the new focus *before* the close, in the same refresh, so the previous focus is remembered
 # too). After a quiet moment (DEBOUNCE, so that closing several windows in a row acts once, on
-# the last) the window now focused, N, is looked at:
-#   - it must be a tiled window, and the overview must be closed;
-#   - the neighbour on its left is brought into view if both fit on the output together (the
-#     widths of their columns and the gaps, NIRI_GAPS from config.kdl); the one on its right is,
-#     if both fit, and if all three fit when the left one is wanted too (the left one wins:
-#     that is the void). A monitor where a column fills the width (the portrait one) fits none,
-#     so nothing happens there.
-#   - a neighbour is brought into view by focusing it and coming back: niri scrolls the view the
-#     least that shows a focused column and does not scroll for a visible one, so a neighbour
-#     already in view changes nothing, and N stays in view because it is focused last.
+# the last) the window now focused, N, is looked at. It must be a tiled window, and the
+# overview must be closed. The columns of its workspace are then taken as a strip of widths
+# (NIRI_GAPS from config.kdl is the gap), and a run of columns K..R around N is grown, one
+# column to its left and then one to its right in turn, for as long as the whole run fits on the
+# output with the gaps. A monitor where a column fills the width (the portrait one) fits no
+# neighbour, so K = R = N and nothing is done. Otherwise the run is made visible:
+#   - R is the last column, and there are more on the left: the column before K is focused
+#     (so it is at the left edge), then R: niri scrolls the least that shows R, so the end of
+#     the strip is at the right edge and the void is gone. This is the void's own case;
+#   - K is the first column, and there are more on the right: the mirror image;
+#   - otherwise R, then K, are focused: whichever is out of view is scrolled in.
+# Then the focus goes back to N, which is inside the run and so in view. niri scrolls the view
+# the least that shows a focused column and does not scroll for a visible one, which is why
+# focusing the ends of a run is enough, and why a view that is already right is left as it is
+# (the moves are only an animation wobble then).
+#
 # The focus moves are sent to niri's socket in one burst (socat), a millisecond apart, not as
-# separate `niri msg` calls: a Mod+Q pressed in the middle would otherwise close the neighbour.
+# separate `niri msg` calls: a Mod+Q pressed in the middle would otherwise close a neighbour.
 #
 # Not handled: a window closed without being focused (the void stays until the next focus
-# change); closing a floating window (Picture-in-Picture) also refocuses, which brings the
-# neighbours of the window niri focuses next into view all the same.
+# change); closing a floating window (Picture-in-Picture) also refocuses, which arranges the
+# view around the window niri focuses next all the same.
 
 debounce="${NIRI_CLOSE_VIEW_DEBOUNCE:-0.2}"
 # Closes this long after the focus changed (microseconds) still count as that window's.
@@ -63,24 +69,25 @@ plan() {
     | ($me.layout.pos_in_scrolling_layout[0]) as $c
     | ($tiles | group_by(.layout.pos_in_scrolling_layout[0])
         | map({key: (.[0].layout.pos_in_scrolling_layout[0] | tostring), value: (map(.layout.tile_size[0]) | max)})
-        | from_entries) as $width
-    | $width[($c | tostring)] as $wn
-    | $width[(($c - 1) | tostring)] as $wl
-    | $width[(($c + 1) | tostring)] as $wr
-    | def fit($xs): (($xs | add) + (($xs | length) + 1) * $gap) <= $W;
-      (if $wl != null and fit([$wl, $wn]) then "L" else "" end) as $L
-    | (if $wr != null and fit([$wn, $wr]) and ($L == "" or fit([$wl, $wn, $wr])) then "R" else "" end) as $R
-    | ($L + $R) as $want
-    | if $want == "" then empty
-      else
-        ( {Action: {FocusColumnRight: {}}} as $right
-        | {Action: {FocusColumnLeft: {}}} as $left
-        | {Action: {FocusWindow: {id: $n}}} as $back
-        | if $want == "L" then [$left, $back]
-          elif $want == "R" then [$right, $back]
-          else [$right, $left, $left, $back] end
-        | .[] | tojson )
-      end' < <(niri msg --json windows)
+        | from_entries) as $w
+    | ($w | length) as $m
+    | def fitw($k; $r): ([range($k; $r + 1) | $w[tostring]] | add) + (($r - $k + 2) * $gap) <= $W;
+      def step:
+        if .turn == "L" then
+          if .k > 1 and fitw(.k - 1; .r) then .k -= 1 | .turn = "R" | .stuck = 0
+          else .turn = "R" | .stuck += 1 end
+        else
+          if .r < $m and fitw(.k; .r + 1) then .r += 1 | .turn = "L" | .stuck = 0
+          else .turn = "L" | .stuck += 1 end
+        end;
+      def grow: if .stuck >= 2 then . else step | grow end;
+      ({k: $c, r: $c, turn: "L", stuck: 0} | grow) as $g
+    | select($g.k < $g.r)
+    | (if $g.r == $m and $g.k > 1 then [$g.k - 1, $g.r]
+       elif $g.k == 1 and $g.r < $m then [$g.r + 1, $g.k]
+       else [$g.r, $g.k] end) as $order
+    | (($order | map({Action: {FocusColumn: {index: .}}})) + [{Action: {FocusWindow: {id: $n}}}])
+    | .[] | tojson' < <(niri msg --json windows)
 }
 
 act() {
