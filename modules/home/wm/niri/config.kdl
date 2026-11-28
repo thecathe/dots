@@ -405,6 +405,11 @@ binds {
     // Suggested binds for running programs: terminal, app launcher, screen locker.
     Mod+T hotkey-overlay-title="Open a Terminal: kitty" { spawn "kitty"; }
     Mod+B hotkey-overlay-title="Open a Browser: firefox" { spawn "firefox"; }
+    // Ctrl+Shift+T for Firefox on this workspace, without the extra window that Mod+B then
+    // Ctrl+Shift+T leaves when a whole window was the last thing closed. A Mod chord, so that no
+    // app loses a key of its own (Ctrl+Alt+B is VS Code's secondary side bar, and the Hearthstone
+    // tracker's, below, while a session runs).
+    Mod+Alt+B repeat=false hotkey-overlay-title="Reopen Closed Firefox Tab or Window" { spawn "niri-firefox-reopen"; }
     // Matches DMS's own default niri bind (core/internal/config/embedded/niri-binds.kdl
     // in the dms flake input, rev fe293b7 at time of writing) - "dms ipc call spotlight
     // toggle" toggles DMS's Spotlight app launcher. Verified from source rather than
