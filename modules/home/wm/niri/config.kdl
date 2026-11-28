@@ -470,7 +470,9 @@ binds {
     // or do a four-finger swipe up on a touchpad.
     Mod+O repeat=false { toggle-overview; }
 
-    Mod+Q repeat=false { close-window; }
+    // niri-close-window is niri's close-window, but waits for niri-close-view's focus moves to be
+    // done (see close-window.sh): a second Mod+Q inside them would close a neighbour.
+    Mod+Q repeat=false { spawn "niri-close-window"; }
 
     Mod+Left  { focus-column-left; }
     Mod+Down  { focus-window-down; }

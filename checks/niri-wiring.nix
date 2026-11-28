@@ -49,5 +49,9 @@ in {
   "niri-wiring: niri-close-view or niri-firefox-reopen is not installed";
   assert lib.assertMsg (lib.hasInfix "Mod+Alt+B" kdl && lib.hasInfix ''spawn "niri-firefox-reopen"'' kdl)
   "niri-wiring: the Mod+Alt+B bind for niri-firefox-reopen is missing";
+  assert lib.assertMsg (hasPackage on "niri-close-window")
+  "niri-wiring: niri-close-window is not installed";
+  assert lib.assertMsg (lib.hasInfix ''Mod+Q repeat=false { spawn "niri-close-window"; }'' kdl)
+  "niri-wiring: Mod+Q does not run niri-close-window: a second close could land on a neighbour while niri-close-view moves the focus";
     pkgs.writeText "niri-wiring" (builtins.unsafeDiscardStringContext on.activationPackage.drvPath);
 }

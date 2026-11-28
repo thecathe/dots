@@ -8,7 +8,7 @@ set -u
 
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
-export STUB_DIR=$root/stub NIRI_SOCKET=/stub.sock
+export STUB_DIR=$root/stub NIRI_SOCKET=/stub.sock XDG_RUNTIME_DIR=$root
 export NIRI_CLOSE_VIEW_DEBOUNCE=0.15 NIRI_CLOSE_VIEW_WINDOW_US=200000
 
 fails=0
@@ -60,7 +60,7 @@ run() {
   timeout 20 niri-close-view >"$root/out" 2>&1
   rc=$?
 }
-burst() { [ -f "$STUB_DIR/burst.log" ] && grep -v -e '^args:' -e '^--$' "$STUB_DIR/burst.log" | tr '\n' ' ' | sed 's/ $//'; }
+burst() { [ -f "$STUB_DIR/burst.log" ] && grep -v -e '^args:' -e '^lock:' -e '^--$' "$STUB_DIR/burst.log" | tr '\n' ' ' | sed 's/ $//'; }
 bursts() { grep -c '^--$' "$STUB_DIR/burst.log" 2>/dev/null || true; }
 sent_nothing() { [ ! -s "$STUB_DIR/burst.log" ]; }
 one_burst_to_socket() { [ "$(bursts)" = 1 ] && grep -q '^args: .*UNIX-CONNECT:/stub.sock' "$STUB_DIR/burst.log"; }
@@ -79,6 +79,7 @@ check "middle, the run 2..4 fits: focus its right end, its left end, back to the
   [ "$(burst)" = "$(want "$(fc 4)" "$(fc 2)" "$(back 13)")" ]
 check "middle: one burst, to niri's own socket" one_burst_to_socket
 check "middle: nothing but queries asked of niri" [ ! -e "$STUB_DIR/calls.log" ]
+check "middle: the burst is sent while the lock niri-close-window waits on is held" grep -q '^lock: held' "$STUB_DIR/burst.log"
 
 # 1b. The void itself, as seen in a nested niri: four columns of 264 on an output 934 wide (three
 #     fit, four do not), the last one closed and the one before it focused. The run is columns 2
@@ -208,6 +209,38 @@ check "two closes with a pause between: a burst each" [ "$(bursts)" = 2 ]
 
 # 10. Nothing else is ever asked of niri than the queries, and the script stays quiet.
 check "no stray output" [ ! -s "$root/out" ]
+
+# 11. niri-close-window (what Mod+Q runs): a plain close when nothing holds the lock; a close
+#     that waits for the lock while niri-close-view is moving the focus; and one that does not
+#     wait for ever (a stuck listener).
+lock="$root/niri-close-view.lock"
+rm -rf "$STUB_DIR"; mkdir -p "$STUB_DIR"
+ms_now() { echo $((${EPOCHREALTIME/./} / 1000)); }
+close_at_ms() { local t; t=$(cut -d" " -f1 "$STUB_DIR/closes.log" | tail -n 1); echo $((${t/./} / 1000)); }
+
+# (each condition is one function: `check NAME [ a ] && [ b ]` would only hand check the first test)
+closed_once() { [ "$rc" = 0 ] && [ "$(wc -l <"$STUB_DIR/closes.log")" = 1 ]; }
+closed_after_ms() { closed_once && [ $(($(close_at_ms) - t0)) -ge "$1" ]; }
+t0=$(ms_now); niri-close-window; rc=$?; t1=$(ms_now)
+closed_at_once() { closed_once && [ $((t1 - t0)) -lt 300 ]; }
+check "close, lock free: closes once, at once" closed_at_once
+
+rm -f "$STUB_DIR/closes.log"
+(flock "$lock" sleep 0.6) &
+sleep 0.1
+t0=$(ms_now); niri-close-window; rc=$?
+waited() { closed_after_ms 400; }
+check "close, lock held 0.5 s more: waits for it, then closes once" waited
+wait
+
+rm -f "$STUB_DIR/closes.log"
+(flock "$lock" sleep 2) &
+holder=$!
+sleep 0.1
+t0=$(ms_now); niri-close-window; rc=$?
+gave_up() { closed_after_ms 400 && [ $(($(close_at_ms) - t0)) -lt 1500 ]; }
+check "close, lock held for ever: gives up after half a second and closes, once" gave_up
+kill "$holder" 2>/dev/null; wait 2>/dev/null
 
 if [ "$fails" -ne 0 ]; then
   printf '%s check(s) failed\n' "$fails"
