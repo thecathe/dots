@@ -49,7 +49,7 @@
     niri = config.wayland.windowManager.niri.package;
   };
 
-  # Started by `spawn-at-startup` below, for the whole session: after the focused window
+  # Runs for the whole session as the user service below: after the focused window
   # closes, brings the neighbours of the window niri focuses next into view (see
   # close-view.sh for what it does and why niri does not).
   niriCloseView = import ./close-view.nix {
@@ -61,7 +61,7 @@ in {
   options.dots.niri.enable = lib.mkEnableOption "the niri window manager configuration" // {default = true;};
 
   options.dots.niri.closeView.enable =
-    lib.mkEnableOption "niri-close-view: after the focused window closes, the neighbours of the window niri focuses next are scrolled into view, and the focus stays on it (a listener on niri's event stream, started with the session)"
+    lib.mkEnableOption "niri-close-view: after the focused window closes, the neighbours of the window niri focuses next are scrolled into view, and the focus stays on it (a listener on niri's event stream, run as a systemd user service)"
     // {default = true;};
 
   config = lib.mkIf config.dots.niri.enable {
@@ -74,9 +74,6 @@ in {
         # but binds in an included file are merged into the ones above.
         (lib.mkIf gpuScreenRecorder ''
           include "${./gsr-binds.kdl}"
-        '')
-        (lib.mkIf config.dots.niri.closeView.enable ''
-          spawn-at-startup "niri-close-view"
         '')
         # DMS's display settings GUI applies mode/position/scale/transform live over
         # IPC, but anything it can only express in KDL (the per-output `layout {}`
@@ -97,6 +94,31 @@ in {
           include optional=true "dms/outputs.kdl"
         '')
       ];
+    };
+
+    # A user service and not a `spawn-at-startup` line: that runs only when niri starts, so
+    # after a rebuild the listener would be missing until the next login (it was, on
+    # 2026-11-28), whereas home-manager starts a new or changed service at once, restarts
+    # it when its package changes, and the journal keeps what it says. It starts with the
+    # graphical session, by which time niri has put NIRI_SOCKET in the manager's
+    # environment, and does not start at all in a session that is not niri's.
+    systemd.user.services.niri-close-view = lib.mkIf config.dots.niri.closeView.enable {
+      Unit = {
+        Description = "niri: bring the next focused window's neighbours into view after a close";
+        After = ["graphical-session.target"];
+        PartOf = ["graphical-session.target"];
+        ConditionEnvironment = "NIRI_SOCKET";
+        # A crash is retried a few times, then stays failed and visible in
+        # `systemctl --user status niri-close-view`.
+        StartLimitIntervalSec = 60;
+        StartLimitBurst = 5;
+      };
+      Service = {
+        ExecStart = "${niriCloseView}/bin/niri-close-view";
+        Restart = "on-failure";
+        RestartSec = 2;
+      };
+      Install.WantedBy = ["graphical-session.target"];
     };
 
     # programs.alacritty.enable = true; # ~ changed to kitty ~Super+T in the default setting (terminal)~~

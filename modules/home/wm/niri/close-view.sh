@@ -1,7 +1,8 @@
 # niri-close-view
 #
 # When the focused window closes, fill the view around the window niri focuses next with its
-# neighbours, and keep the focus on that window. Started once, by niri, for the whole session.
+# neighbours, and keep the focus on that window. Runs for the whole session, as a systemd user
+# service (see default.nix for why that and not `spawn-at-startup`).
 #
 # Why: niri keeps the scroll position of a workspace when a column goes. The columns after
 # the closed one slide into its place, and if the strip then ends before the screen does, the
