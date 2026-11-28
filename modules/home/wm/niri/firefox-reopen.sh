@@ -28,7 +28,7 @@
 # floating Firefox windows are never used or counted.
 #
 # Pressing the keys a moment after the bind (SETTLE) lets you let go of the
-# bind's own Ctrl and Alt first: they would otherwise join the chord. A Firefox
+# bind's own Mod and Alt first: they would otherwise join the chord. A Firefox
 # that was not running needs longer before it reads keys (COLD_SETTLE). All the
 # timings are overridable through the environment, which the check does.
 

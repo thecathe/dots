@@ -39,7 +39,7 @@
     niri = config.wayland.windowManager.niri.package;
   };
 
-  # Bound to Ctrl+Alt+B in config.kdl: Ctrl+Shift+T for Firefox on the workspace
+  # Bound to Mod+Alt+B in config.kdl: Ctrl+Shift+T for Firefox on the workspace
   # you are on, without the spare window that Mod+B then Ctrl+Shift+T leaves when
   # a whole window was the last thing closed (see firefox-reopen.sh). It presses
   # the keys with dotool, which needs access to /dev/uinput (a host without it
