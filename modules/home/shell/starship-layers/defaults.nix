@@ -34,14 +34,14 @@
     # `nix develop`.
     nix-develop = {
       symbol = glyph "F0AD";
-      text = "dev";
+      text = "";
       colors = ["color_blue" "color_aqua"];
     };
     # A directory whose `.envrc` direnv manages (also one that is not allowed: direnv sets
     # the same variables for it).
     direnv = {
       symbol = glyph "ED75";
-      text = "env";
+      text = "";
       colors = ["color_faded_green" "color_green"];
     };
   };
