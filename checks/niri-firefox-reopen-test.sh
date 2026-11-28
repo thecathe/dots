@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# Behaviour of niri-firefox-reopen against stand-ins for niri, dotool and notify-send
+# (checks/niri-firefox-reopen-stub.sh): which Firefox window it uses, when it opens
+# one, when it closes the one it opened, and the cases where it must press nothing.
+# Run by checks/niri-firefox-reopen.nix (niri-firefox-reopen and jq on PATH); run by
+# hand the same way.
+set -u
+
+root=$(mktemp -d)
+trap 'rm -rf "$root"' EXIT
+export STUB_DIR=$root/stub
+export NIRI_FIREFOX_REOPEN_SETTLE=0 NIRI_FIREFOX_REOPEN_COLD_SETTLE=0 NIRI_FIREFOX_REOPEN_POLL=0
+export NIRI_FIREFOX_REOPEN_OPEN_TRIES=3 NIRI_FIREFOX_REOPEN_RESTORE_TRIES=3
+
+fails=0
+ok() { printf 'ok    %s\n' "$1"; }
+bad() {
+  printf 'FAIL  %s\n' "$1"
+  fails=$((fails + 1))
+}
+check() { # check NAME CONDITION-COMMAND...
+  local name=$1
+  shift
+  if "$@"; then ok "$name"; else bad "$name"; fi
+}
+
+# Workspace 3 is the one being looked at; workspace 5 is another one.
+workspaces='[
+  {"id": 3, "idx": 2, "output": "DP-1", "is_active": true,  "is_focused": true},
+  {"id": 5, "idx": 4, "output": "DP-1", "is_active": false, "is_focused": false}
+]'
+
+# win ID APP WORKSPACE FLOATING TIMESTAMP-SECS(or null)
+win() {
+  jq -n --argjson id "$1" --arg app "$2" --argjson ws "$3" --argjson fl "$4" --argjson ts "$5" '{
+    id: $id, app_id: $app, title: "t", workspace_id: $ws, is_focused: false,
+    is_floating: $fl, pid: 1,
+    focus_timestamp: (if $ts == null then null else {secs: $ts, nanos: 0} end)}'
+}
+
+# setup WINDOW-JSON... : a fresh stub directory, kitty 16 focused on workspace 3.
+setup() {
+  rm -rf "$STUB_DIR"
+  mkdir -p "$STUB_DIR"
+  echo "$workspaces" >"$STUB_DIR/workspaces.json"
+  { win 16 kitty 3 false 900 && for w in "$@"; do printf '%s\n' "$w"; done; } | jq -s '.' >"$STUB_DIR/windows.json"
+  echo 16 >"$STUB_DIR/focused"
+}
+
+run() { niri-firefox-reopen >"$root/out" 2>&1; }
+calls() { cat "$STUB_DIR/calls.log" 2>/dev/null || true; }
+keys() { cat "$STUB_DIR/keys.log" 2>/dev/null || true; }
+notified() { [ -s "$STUB_DIR/notify.log" ]; }
+window_ids() { jq -r '[.[].id] | sort | join(",")' "$STUB_DIR/windows.json"; }
+
+ff_other_ws=$(win 30 firefox 5 false 100)
+ff_other_ws2=$(win 31 firefox 5 false 200)
+
+# 1. A Firefox window on this workspace is used as it is: nothing opened, nothing closed.
+setup "$(win 20 firefox 3 false 100)" "$(win 21 firefox 3 false 300)" "$ff_other_ws"
+run
+rc=$?
+check "uses a window here: exit 0" [ "$rc" = 0 ]
+check "uses a window here: the most recently used one, nothing opened or closed" \
+  [ "$(calls)" = "focus-window 21" ]
+check "uses a window here: Ctrl+Shift+T pressed once" [ "$(keys)" = "key ctrl+shift+t" ]
+
+# 2. The focused Firefox window is preferred to a more recently used one.
+setup "$(win 20 firefox 3 false 500)" "$(win 21 firefox 3 false 300)"
+echo 21 >"$STUB_DIR/focused"
+jq 'map(if .id == 21 then .is_focused = true else . end)' "$STUB_DIR/windows.json" >"$root/w" && mv "$root/w" "$STUB_DIR/windows.json"
+run
+check "prefers the focused Firefox window" [ "$(calls)" = "focus-window 21" ]
+
+# 3. A window that was never focused (null timestamp) does not break the choice.
+setup "$(win 20 firefox 3 false null)"
+run
+check "a never-focused window is usable" [ "$(calls)" = "focus-window 20" ]
+
+# 4. The Flatpak's app id counts as Firefox.
+setup "$(win 20 org.mozilla.firefox 3 false 100)"
+run
+check "the Flatpak Firefox counts" [ "$(calls)" = "focus-window 20" ]
+
+# 5. None here, the last thing closed was a tab: one blank window is opened and used, and
+#    kept (the tab went into it, so no further window shows up).
+setup "$ff_other_ws" "$ff_other_ws2"
+touch "$STUB_DIR/spawn-opens"
+run
+rc=$?
+check "tab case: exit 0" [ "$rc" = 0 ]
+check "tab case: opens one blank window, focuses it, closes nothing" \
+  [ "$(calls)" = "$(printf 'spawn -- firefox --new-window about:blank\nfocus-window 100')" ]
+check "tab case: Ctrl+Shift+T pressed once" [ "$(keys)" = "key ctrl+shift+t" ]
+check "tab case: the blank window stays, the others are untouched" [ "$(window_ids)" = "16,30,31,100" ]
+
+# 6. None here, the last thing closed was a window: it comes back as a window of its own,
+#    so the blank one is closed and the restored one focused.
+setup "$ff_other_ws" "$ff_other_ws2"
+touch "$STUB_DIR/spawn-opens"
+echo window >"$STUB_DIR/restore"
+run
+rc=$?
+check "window case: exit 0" [ "$rc" = 0 ]
+check "window case: closes the blank window (and only it), focuses the restored one" \
+  [ "$(calls)" = "$(printf 'spawn -- firefox --new-window about:blank\nfocus-window 100\nclose-window 100\nfocus-window 101')" ]
+check "window case: the restored window is left, the other workspace's are untouched" \
+  [ "$(window_ids)" = "16,30,31,101" ]
+
+# 7. Firefox is not running at all: it is started, and the keys are pressed in its window.
+setup
+touch "$STUB_DIR/spawn-opens"
+run
+rc=$?
+check "not running: exit 0" [ "$rc" = 0 ]
+check "not running: started and pressed" \
+  [ "$(calls)" = "$(printf 'spawn -- firefox --new-window about:blank\nfocus-window 100')" ] && [ "$(keys)" = "key ctrl+shift+t" ]
+
+# 8. A floating Firefox window (Picture-in-Picture) is neither used nor counted as the
+#    restored window.
+setup "$(win 40 firefox 3 true 800)" "$ff_other_ws"
+touch "$STUB_DIR/spawn-opens"
+run
+check "Picture-in-Picture here is not used: a window is opened" \
+  [ "$(calls)" = "$(printf 'spawn -- firefox --new-window about:blank\nfocus-window 100')" ]
+check "Picture-in-Picture here is not closed or counted" [ "$(window_ids)" = "16,30,40,100" ]
+
+# 9. No window ever appears: nothing pressed, a notification, a failure.
+setup "$ff_other_ws"
+run
+rc=$?
+check "no window appears: fails" [ "$rc" != 0 ]
+check "no window appears: presses nothing" [ -z "$(keys)" ]
+check "no window appears: says so" notified
+
+# 10. The focus is taken elsewhere (focus-follows-mouse): nothing is pressed into the
+#     wrong window, and nothing is closed.
+setup "$ff_other_ws"
+touch "$STUB_DIR/spawn-opens" "$STUB_DIR/focus-blocked"
+run
+rc=$?
+check "focus lost: fails" [ "$rc" != 0 ]
+check "focus lost: presses nothing" [ -z "$(keys)" ]
+check "focus lost: says so" notified
+check "focus lost: closes nothing" bash -c '! grep -q close-window "$STUB_DIR/calls.log"'
+
+# 11. dotool cannot press the keys (no /dev/uinput): a notification, a failure, and the
+#     window that was opened stays for the user to use or close.
+setup "$ff_other_ws"
+touch "$STUB_DIR/spawn-opens" "$STUB_DIR/fail-dotool"
+echo window >"$STUB_DIR/restore"
+run
+rc=$?
+check "dotool fails: fails" [ "$rc" != 0 ]
+check "dotool fails: says so" notified
+check "dotool fails: closes nothing" bash -c '! grep -q close-window "$STUB_DIR/calls.log"'
+
+# 12. No focused workspace: nothing is done.
+setup "$ff_other_ws"
+echo '[{"id": 3, "idx": 2, "output": "DP-1", "is_active": false, "is_focused": false}]' >"$STUB_DIR/workspaces.json"
+run
+rc=$?
+check "no focused workspace: fails, does nothing" [ "$rc" != 0 ] && [ -z "$(calls)" ] && [ -z "$(keys)" ]
+
+if [ "$fails" -ne 0 ]; then
+  printf '%s check(s) failed\n' "$fails"
+  exit 1
+fi
+printf 'all checks passed\n'
