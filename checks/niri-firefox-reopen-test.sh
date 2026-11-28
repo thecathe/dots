@@ -87,9 +87,10 @@ run
 check "the Flatpak Firefox counts" [ "$(calls)" = "focus-window 20" ]
 
 # 5. None here, the last thing closed was a tab: one blank window is opened and used, and
-#    kept (the tab went into it, so no further window shows up).
+#    kept (the tab went into it, which shows in its title, and no further window shows up).
 setup "$ff_other_ws" "$ff_other_ws2"
 touch "$STUB_DIR/spawn-opens"
+echo tab >"$STUB_DIR/restore"
 run
 rc=$?
 check "tab case: exit 0" [ "$rc" = 0 ]
@@ -111,9 +112,23 @@ check "window case: closes the blank window (and only it), focuses the restored 
 check "window case: the restored window is left, the other workspace's are untouched" \
   [ "$(window_ids)" = "16,30,31,101" ]
 
+# 6b. None here, and Firefox has nothing to reopen (the keys did nothing): the blank window it
+#     opened is closed again, the focus goes back to what had it, and it says so. Nothing else
+#     is touched. (It used to leave the blank page, which looks like a bind that does not work.)
+setup "$ff_other_ws" "$ff_other_ws2"
+touch "$STUB_DIR/spawn-opens"
+run
+rc=$?
+check "nothing to reopen: exit 0" [ "$rc" = 0 ]
+check "nothing to reopen: closes the blank window and gives the focus back" \
+  [ "$(calls)" = "$(printf 'spawn -- firefox --new-window about:blank\nfocus-window 100\nclose-window 100\nfocus-window 16')" ]
+check "nothing to reopen: says so" notified
+check "nothing to reopen: only the blank window is gone" [ "$(window_ids)" = "16,30,31" ]
+
 # 7. Firefox is not running at all: it is started, and the keys are pressed in its window.
 setup
 touch "$STUB_DIR/spawn-opens"
+echo tab >"$STUB_DIR/restore"
 run
 rc=$?
 check "not running: exit 0" [ "$rc" = 0 ]
@@ -123,6 +138,7 @@ check "not running: started and pressed" started_and_pressed
 #    restored window.
 setup "$(win 40 firefox 3 true 800)" "$ff_other_ws"
 touch "$STUB_DIR/spawn-opens"
+echo tab >"$STUB_DIR/restore"
 run
 check "Picture-in-Picture here is not used: a window is opened" \
   [ "$(calls)" = "$(printf 'spawn -- firefox --new-window about:blank\nfocus-window 100')" ]

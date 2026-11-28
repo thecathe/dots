@@ -9,9 +9,10 @@
 #                    background, as a real one does; absent: at once)
 #   focus-blocked    if present, `focus-window` is accepted but changes nothing
 #                    (the pointer took the focus elsewhere)
-#   restore          "window": pressing ctrl+shift+t brings a closed window back as a
-#                    new Firefox window (id 101); anything else: a tab goes into the
-#                    focused window and no window appears
+#   restore          what pressing ctrl+shift+t does. "window": a closed window comes back as
+#                    a new Firefox window (id 101). "tab": a closed tab goes into the focused
+#                    window, whose title changes. Anything else (absent): there was nothing
+#                    to reopen, and nothing happens
 #   fail-dotool      if present, dotool fails (no access to /dev/uinput)
 #   calls.log        one line per `niri msg action ...` that was run
 #   keys.log         the lines dotool was given
@@ -32,8 +33,17 @@ case "$(basename "$0")" in
 dotool)
   while IFS= read -r line; do
     echo "$line" >>"$dir/keys.log"
-    if [ "$line" = "key ctrl+shift+t" ] && [ "$(cat "$dir/restore" 2>/dev/null)" = window ]; then
-      add_window 101
+    if [ "$line" = "key ctrl+shift+t" ]; then
+      case "$(cat "$dir/restore" 2>/dev/null)" in
+      window) add_window 101 ;;
+      tab)
+        # the tab goes into the focused window, whose title becomes the tab's
+        jq --argjson f "$(cat "$dir/focused" 2>/dev/null || echo null)" \
+          'map(if .id == $f then .title = "A restored page — Mozilla Firefox" else . end)' \
+          "$dir/windows.json" >"$dir/windows.tmp"
+        mv "$dir/windows.tmp" "$dir/windows.json"
+        ;;
+      esac
     fi
   done
   [ ! -e "$dir/fail-dotool" ] || exit 1
