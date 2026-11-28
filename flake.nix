@@ -209,6 +209,7 @@
       // import ./checks/niri-dms-outputs.nix {inherit inputs;}
       // import ./checks/niri-firefox-reopen.nix {inherit inputs;}
       // import ./checks/niri-close-view.nix {inherit inputs;}
+      // import ./checks/niri-wiring.nix {inherit inputs;}
       // import ./checks/flameshot-screen.nix {inherit inputs;}
       // import ./checks/check-each.nix {inherit inputs;}
       // import ./checks/options-reference.nix {inherit inputs optionsDoc;}

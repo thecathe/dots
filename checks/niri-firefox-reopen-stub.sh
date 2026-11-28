@@ -5,6 +5,8 @@
 #   workspaces.json  what `niri msg --json workspaces` prints
 #   focused          the id of the focused window (absent: none)
 #   spawn-opens      if present, `niri msg action spawn` opens a Firefox window (id 100)
+#   spawn-delay      with spawn-opens: seconds before that window appears (it appears in the
+#                    background, as a real one does; absent: at once)
 #   focus-blocked    if present, `focus-window` is accepted but changes nothing
 #                    (the pointer took the focus elsewhere)
 #   restore          "window": pressing ctrl+shift+t brings a closed window back as a
@@ -61,7 +63,14 @@ niri)
   "msg action spawn")
     shift 3
     echo "spawn $*" >>"$dir/calls.log"
-    if [ -e "$dir/spawn-opens" ]; then add_window 100; fi
+    if [ -e "$dir/spawn-opens" ]; then
+      if [ -e "$dir/spawn-delay" ]; then
+        # the window opens a while after the spawn returns, as a real one does
+        (sleep "$(cat "$dir/spawn-delay")"; add_window 100) >/dev/null 2>&1 &
+      else
+        add_window 100
+      fi
+    fi
     ;;
   *)
     echo "niri stub: unexpected call: $*" >&2
