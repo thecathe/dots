@@ -48,8 +48,21 @@
     inherit pkgs;
     niri = config.wayland.windowManager.niri.package;
   };
+
+  # Started by `spawn-at-startup` below, for the whole session: after the focused window
+  # closes, brings the neighbours of the window niri focuses next into view (see
+  # close-view.sh for what it does and why niri does not).
+  niriCloseView = import ./close-view.nix {
+    inherit pkgs;
+    niri = config.wayland.windowManager.niri.package;
+    gaps = niriGaps;
+  };
 in {
   options.dots.niri.enable = lib.mkEnableOption "the niri window manager configuration" // {default = true;};
+
+  options.dots.niri.closeView.enable =
+    lib.mkEnableOption "niri-close-view: after the focused window closes, the neighbours of the window niri focuses next are scrolled into view, and the focus stays on it (a listener on niri's event stream, started with the session)"
+    // {default = true;};
 
   config = lib.mkIf config.dots.niri.enable {
     wayland.windowManager.niri = {
@@ -61,6 +74,9 @@ in {
         # but binds in an included file are merged into the ones above.
         (lib.mkIf gpuScreenRecorder ''
           include "${./gsr-binds.kdl}"
+        '')
+        (lib.mkIf config.dots.niri.closeView.enable ''
+          spawn-at-startup "niri-close-view"
         '')
         # DMS's display settings GUI applies mode/position/scale/transform live over
         # IPC, but anything it can only express in KDL (the per-output `layout {}`
@@ -216,6 +232,7 @@ in {
       niriMoveColumn
       niriDmsOutputs
       niriFirefoxReopen
+      niriCloseView
     ];
   };
 }
