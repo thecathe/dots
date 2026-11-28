@@ -52,6 +52,10 @@ calls() { cat "$STUB_DIR/calls.log" 2>/dev/null || true; }
 keys() { cat "$STUB_DIR/keys.log" 2>/dev/null || true; }
 notified() { [ -s "$STUB_DIR/notify.log" ]; }
 window_ids() { jq -r '[.[].id] | sort | join(",")' "$STUB_DIR/windows.json"; }
+# (a condition made of several tests has to be one command: `check NAME [ a ] && [ b ]` would only
+# hand the first to check)
+started_and_pressed() { [ "$(calls)" = "$(printf 'spawn -- firefox --new-window about:blank\nfocus-window 100')" ] && [ "$(keys)" = "key ctrl+shift+t" ]; }
+failed_and_idle() { [ "$rc" != 0 ] && [ -z "$(calls)" ] && [ -z "$(keys)" ]; }
 
 ff_other_ws=$(win 30 firefox 5 false 100)
 ff_other_ws2=$(win 31 firefox 5 false 200)
@@ -113,8 +117,7 @@ touch "$STUB_DIR/spawn-opens"
 run
 rc=$?
 check "not running: exit 0" [ "$rc" = 0 ]
-check "not running: started and pressed" \
-  [ "$(calls)" = "$(printf 'spawn -- firefox --new-window about:blank\nfocus-window 100')" ] && [ "$(keys)" = "key ctrl+shift+t" ]
+check "not running: started and pressed" started_and_pressed
 
 # 8. A floating Firefox window (Picture-in-Picture) is neither used nor counted as the
 #    restored window.
@@ -160,7 +163,7 @@ setup "$ff_other_ws"
 echo '[{"id": 3, "idx": 2, "output": "DP-1", "is_active": false, "is_focused": false}]' >"$STUB_DIR/workspaces.json"
 run
 rc=$?
-check "no focused workspace: fails, does nothing" [ "$rc" != 0 ] && [ -z "$(calls)" ] && [ -z "$(keys)" ]
+check "no focused workspace: fails, does nothing" failed_and_idle
 
 if [ "$fails" -ne 0 ]; then
   printf '%s check(s) failed\n' "$fails"
