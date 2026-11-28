@@ -27,16 +27,22 @@
 # window meant to receive them is the focused one. Picture-in-Picture and other
 # floating Firefox windows are never used or counted.
 #
-# Pressing the keys a moment after the bind (SETTLE) lets you let go of the
-# bind's own Mod and Alt first: they would otherwise join the chord. A Firefox
-# that was not running needs longer before it reads keys (COLD_SETTLE). All the
-# timings are overridable through the environment, which the check does.
+# The keys are pressed no sooner than SETTLE_MS after the bind (not that long after the
+# window appeared: opening a window takes most of that time anyway, and a wait on top of
+# it was what made the bind slow), so that you have let go of the bind's own Mod and Alt:
+# they would otherwise join the chord. A Firefox that was not running needs longer before
+# it reads keys (COLD_SETTLE_MS, after its window appeared). All the timings are
+# overridable through the environment, which the check does.
 
-settle="${NIRI_FIREFOX_REOPEN_SETTLE:-0.4}"
-cold_settle="${NIRI_FIREFOX_REOPEN_COLD_SETTLE:-2}"
-poll="${NIRI_FIREFOX_REOPEN_POLL:-0.1}"
-open_tries="${NIRI_FIREFOX_REOPEN_OPEN_TRIES:-100}"
-restore_tries="${NIRI_FIREFOX_REOPEN_RESTORE_TRIES:-20}"
+settle_ms="${NIRI_FIREFOX_REOPEN_SETTLE_MS:-300}"
+cold_settle_ms="${NIRI_FIREFOX_REOPEN_COLD_SETTLE_MS:-1000}"
+poll_ms="${NIRI_FIREFOX_REOPEN_POLL_MS:-30}"
+open_timeout_ms="${NIRI_FIREFOX_REOPEN_OPEN_TIMEOUT_MS:-10000}"
+restore_timeout_ms="${NIRI_FIREFOX_REOPEN_RESTORE_TIMEOUT_MS:-2500}"
+
+now_us() { echo "${EPOCHREALTIME/./}"; }
+start_us=$(now_us)
+ms_sleep() { sleep "$(printf '%d.%03d' $(($1 / 1000)) $(($1 % 1000)))"; }
 
 say() {
   echo "niri-firefox-reopen: $1${2:+ ($2)}" >&2
@@ -72,16 +78,15 @@ target="$(niri msg --json windows | jq -r --argjson ws "$ws" '
 
 created=""
 known=""
-wait_for_keys="$settle"
+cold=0
 if [ -z "$target" ]; then
   known="$(firefox_ids)"
-  [ -n "$known" ] || wait_for_keys="$cold_settle"
+  if [ -z "$known" ]; then cold=1; fi
   niri msg action spawn -- firefox --new-window about:blank
-  tries=0
-  while [ -z "$target" ] && [ "$tries" -lt "$open_tries" ]; do
-    sleep "$poll"
+  deadline=$(($(now_us) + open_timeout_ms * 1000))
+  while [ -z "$target" ] && [ "$(now_us)" -lt "$deadline" ]; do
+    ms_sleep "$poll_ms"
     target="$(new_ids | sed -n 1p)"
-    tries=$((tries + 1))
   done
   if [ -z "$target" ]; then
     say "Firefox did not open a window" "nothing was pressed"
@@ -92,12 +97,14 @@ if [ -z "$target" ]; then
 fi
 
 niri msg action focus-window --id "$target"
-sleep "$wait_for_keys"
+if [ "$cold" = 1 ]; then ms_sleep "$cold_settle_ms"; fi
+remaining_us=$((settle_ms * 1000 - ($(now_us) - start_us)))
+if [ "$remaining_us" -gt 0 ]; then ms_sleep $((remaining_us / 1000)); fi
 
 if [ "$(focused_id)" != "$target" ]; then
   # Once more: the pointer may have crossed another window meanwhile (focus follows it).
   niri msg action focus-window --id "$target"
-  sleep "$poll"
+  ms_sleep "$poll_ms"
   if [ "$(focused_id)" != "$target" ]; then
     say "Firefox is not the focused window" "nothing was pressed"
     exit 1
@@ -114,11 +121,10 @@ fi
 # window, and no further window ever shows up.
 if [ -n "$created" ]; then
   restored=""
-  tries=0
-  while [ -z "$restored" ] && [ "$tries" -lt "$restore_tries" ]; do
-    sleep "$poll"
+  deadline=$(($(now_us) + restore_timeout_ms * 1000))
+  while [ -z "$restored" ] && [ "$(now_us)" -lt "$deadline" ]; do
+    ms_sleep "$poll_ms"
     restored="$(new_ids | sed -n 1p)"
-    tries=$((tries + 1))
   done
   if [ -n "$restored" ]; then
     niri msg action close-window --id "$created"

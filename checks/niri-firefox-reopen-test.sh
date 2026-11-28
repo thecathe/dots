@@ -9,8 +9,8 @@ set -u
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 export STUB_DIR=$root/stub
-export NIRI_FIREFOX_REOPEN_SETTLE=0 NIRI_FIREFOX_REOPEN_COLD_SETTLE=0 NIRI_FIREFOX_REOPEN_POLL=0
-export NIRI_FIREFOX_REOPEN_OPEN_TRIES=3 NIRI_FIREFOX_REOPEN_RESTORE_TRIES=3
+export NIRI_FIREFOX_REOPEN_SETTLE_MS=0 NIRI_FIREFOX_REOPEN_COLD_SETTLE_MS=0 NIRI_FIREFOX_REOPEN_POLL_MS=0
+export NIRI_FIREFOX_REOPEN_OPEN_TIMEOUT_MS=300 NIRI_FIREFOX_REOPEN_RESTORE_TIMEOUT_MS=150
 
 fails=0
 ok() { printf 'ok    %s\n' "$1"; }
@@ -164,6 +164,36 @@ echo '[{"id": 3, "idx": 2, "output": "DP-1", "is_active": false, "is_focused": f
 run
 rc=$?
 check "no focused workspace: fails, does nothing" failed_and_idle
+
+# 13. Timing. The wait before the keys is a minimum since the bind, not an addition to the
+#     time a window takes to open (adding it made the bind slow).
+ms_now() { echo $((${EPOCHREALTIME/./} / 1000)); }
+timed_run() { # timed_run VAR=value...: runs the script with those, leaves elapsed_ms and rc
+  local t0
+  t0=$(ms_now)
+  env "$@" niri-firefox-reopen >"$root/out" 2>&1
+  rc=$?
+  elapsed_ms=$(($(ms_now) - t0))
+}
+between() { [ "$elapsed_ms" -ge "$1" ] && [ "$elapsed_ms" -le "$2" ]; }
+
+setup "$(win 20 firefox 3 false 100)"
+timed_run NIRI_FIREFOX_REOPEN_SETTLE_MS=500
+check "a window here: the keys wait until 500 ms after the bind" [ "$elapsed_ms" -ge 450 ]
+check "a window here: and are pressed" [ "$(keys)" = "key ctrl+shift+t" ]
+
+setup "$ff_other_ws"
+touch "$STUB_DIR/spawn-opens"
+echo 0.3 >"$STUB_DIR/spawn-delay"
+timed_run NIRI_FIREFOX_REOPEN_SETTLE_MS=600 NIRI_FIREFOX_REOPEN_RESTORE_TIMEOUT_MS=0 NIRI_FIREFOX_REOPEN_OPEN_TIMEOUT_MS=3000
+check "a window that opens after 300 ms, a 600 ms minimum: keys at about 600 ms, not at 900" between 550 850
+check "the delayed window was used" [ "$(keys)" = "key ctrl+shift+t" ]
+
+setup
+touch "$STUB_DIR/spawn-opens"
+echo 0.1 >"$STUB_DIR/spawn-delay"
+timed_run NIRI_FIREFOX_REOPEN_SETTLE_MS=0 NIRI_FIREFOX_REOPEN_COLD_SETTLE_MS=300 NIRI_FIREFOX_REOPEN_RESTORE_TIMEOUT_MS=0 NIRI_FIREFOX_REOPEN_OPEN_TIMEOUT_MS=3000
+check "Firefox not running: waits a further 300 ms after its window appears" [ "$elapsed_ms" -ge 380 ]
 
 if [ "$fails" -ne 0 ]; then
   printf '%s check(s) failed\n' "$fails"
