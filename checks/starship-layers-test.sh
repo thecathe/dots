@@ -9,7 +9,8 @@
 #   LAYERS  the generated package (variants/NAME.toml, data.zsh, layers.zsh)
 #   BASE    the deployed starship.toml the variants were made from
 #   KINDS   one line per kind: name TAB symbol TAB text TAB colours (space separated, #rrggbb:
-#           a colour named from the palette is resolved before it gets here)
+#           a colour named from the palette is resolved before it gets here); an empty symbol or
+#           text is @empty, as in SSH_HOSTS below
 #   PALETTE one line per entry of the prompt's palette: name TAB #rrggbb
 #   MAX     how many layers are shown
 #   SSH_ENABLED, SSH_SYMBOL, SSH_TEXT, SSH_COLOR   the ssh segment's settings
@@ -54,6 +55,8 @@ declare -A symbol text colours
 kinds=()
 while IFS=$'\t' read -r k s t c; do
   kinds+=("$k")
+  [[ $s != @empty ]] || s=
+  [[ $t != @empty ]] || t=
   symbol[$k]=$s
   text[$k]=$t
   colours[$k]=$(tr A-F a-f <<<"$c")

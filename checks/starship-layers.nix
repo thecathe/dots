@@ -12,6 +12,7 @@
   system = "x86_64-linux";
   lib = inputs.nixpkgs.lib;
   dots = inputs.self;
+  glyph = import ../modules/home/shell/starship-layers/glyph.nix {inherit lib;};
   pkgs = import inputs.nixpkgs {
     inherit system;
     config.allowUnfree = true;
@@ -88,9 +89,11 @@
       if lib.hasPrefix "#" c
       then c
       else palette.${c};
-    kindsFile = pkgs.writeText "kinds" (lib.concatStrings (lib.mapAttrsToList (kind: k: "${kind}\t${k.symbol}\t${k.text}\t${lib.concatStringsSep " " (map resolve k.colors)}\n") layers.kinds));
+    kindsFile = pkgs.writeText "kinds" (lib.concatStrings (lib.mapAttrsToList (kind: k: "${kind}\t${field k.symbol}\t${field k.text}\t${lib.concatStringsSep " " (map resolve k.colors)}\n") layers.kinds));
     paletteFile = pkgs.writeText "palette" (lib.concatStrings (lib.mapAttrsToList (name: hex: "${name}\t${hex}\n") palette));
-    # a string that is not set is @null and an empty one @empty: a tab is whitespace to `read`
+    # a string that is not set is @null and an empty one @empty: a tab is whitespace to `read`,
+    # so an empty field would be skipped and shift the ones after it (a kind may have no text,
+    # a host no symbol)
     field = v:
       if v == null
       then "@null"
@@ -135,11 +138,20 @@
     defaultLayers = defaults.config.dots.shell.starship.layers;
     defaultColours = lib.concatMap (k: k.colors) (lib.attrValues defaultLayers.kinds) ++ [defaultLayers.ssh.color];
     extended = (eval {dots.shell.starship.palette.color_extra = "#123456";}).config.dots.shell.starship.palette;
+    # What the defaults are made of is theirs to change, so the assertions below pick their
+    # subjects from them: a palette entry one of the defaults names, and the colour of the first
+    # layer kind, which the ssh segment may not take.
+    namedColour = lib.findFirst (c: !lib.hasPrefix "#" c) (throw "consumer-starship-layers: no default colour is a palette name") defaultColours;
+    layerColour = builtins.head defaultLayers.kinds.nix-shell.colors;
+    layerHex =
+      if lib.hasPrefix "#" layerColour
+      then layerColour
+      else palette.${layerColour};
     recoloured = let
-      c = (eval {dots.shell.starship.palette.color_faded_red = "#111111";}).config;
+      c = (eval {dots.shell.starship.palette.${namedColour} = "#111111";}).config;
     in {
-      deployed = c.programs.starship.settings.palettes.gruvbox_dark;
-      layer = c.dots.shell.starship.palette.${builtins.head c.dots.shell.starship.layers.kinds.nix-shell.colors};
+      deployed = c.programs.starship.settings.palettes.gruvbox_dark.${namedColour};
+      layer = c.dots.shell.starship.palette.${namedColour};
     };
   in
     lib.assertMsg (has "${defaults.config.dots.shell.starship.layers.package}/layers.zsh" zshInit)
@@ -150,37 +162,51 @@
     "consumer-starship-layers: the hook is still in the zsh init with dots.shell.starship.layers.enable off"
     && lib.assertMsg (partial.colors == ["#112233" "#445566"] && partial.symbol == default.symbol && partial.text == default.text)
     "consumer-starship-layers: setting only the colours of a kind lost its symbol or text"
-    && lib.assertMsg (lib.all (p: p.have == p.want) [
-      # JSON's \u takes four digits, so a codepoint above U+FFFF is a surrogate pair: \uF08C0 once
-      # meant U+F08C and a "0".
+    # `glyph` is tried with codepoints of its own, written out as JSON escapes the way the
+    # expected strings are (not through glyph), so that it holds whatever defaults.nix names.
+    # JSON's \u takes four digits, so a codepoint above U+FFFF is a surrogate pair: \uF08C0 once
+    # meant U+F08C and a "0".
+    && lib.assertMsg (lib.all (p: glyph p.hex == builtins.fromJSON p.json) [
       {
-        have = defaults.config.dots.shell.starship.layers.ssh.symbol;
-        want = builtins.fromJSON ''"\uDB82\uDCC0"'';
-      } # U+F08C0
-      {
-        have = defaults.config.dots.shell.starship.layers.kinds.nix-shell.symbol;
-        want = builtins.fromJSON ''"\uF120"'';
+        hex = "F120";
+        json = ''"\uF120"'';
       }
       {
-        have = defaults.config.dots.shell.starship.layers.kinds.nix-develop.symbol;
-        want = builtins.fromJSON ''"\uF0AD"'';
+        hex = "ED75";
+        json = ''"\uED75"'';
       }
       {
-        have = defaults.config.dots.shell.starship.layers.kinds.direnv.symbol;
-        want = builtins.fromJSON ''"\uED75"'';
+        hex = "FFFF"; # the last one that is not a pair
+        json = ''"\uFFFF"'';
+      }
+      {
+        hex = "10000"; # the first one that is
+        json = ''"\uD800\uDC00"'';
+      }
+      {
+        hex = "F08C0";
+        json = ''"\uDB82\uDCC0"'';
+      }
+      {
+        hex = "F031A";
+        json = ''"\uDB80\uDF1A"'';
+      }
+      {
+        hex = "10FFFF"; # the last codepoint there is
+        json = ''"\uDBFF\uDFFF"'';
       }
     ])
-    "consumer-starship-layers: a default symbol is not the codepoint it names"
+    "consumer-starship-layers: glyph did not make the codepoint it was given"
     # ---- one palette for the prompt and the layers
     && lib.assertMsg (lib.all (c: palette ? ${c}) defaultColours)
     "consumer-starship-layers: a default layer or ssh colour is not an entry of the palette (it would be off-palette)"
     && lib.assertMsg (defaults.config.programs.starship.settings.palettes.gruvbox_dark == palette && defaults.config.programs.starship.settings.palette == "gruvbox_dark")
     "consumer-starship-layers: starship is not handed the one palette"
-    && lib.assertMsg (lib.all (n: builtins.elem n (lib.attrNames palette)) ["color_orange" "color_yellow" "color_aqua" "color_blue" "color_fg0" "color_bg1" "color_bg3" "color_faded_orange" "color_faded_red" "color_faded_green"])
-    "consumer-starship-layers: the palette lost an entry the prompt or the layers use"
+    && lib.assertMsg (lib.all (n: builtins.elem n (lib.attrNames palette)) ["color_orange" "color_yellow" "color_aqua" "color_blue" "color_fg0" "color_bg1" "color_bg3"])
+    "consumer-starship-layers: the palette lost an entry the prompt draws from (the layers' own colours are the defaults', checked above to be entries)"
     && lib.assertMsg (extended.color_extra == "#123456" && extended.color_orange == palette.color_orange && lib.length (lib.attrNames extended) == lib.length (lib.attrNames palette) + 1)
     "consumer-starship-layers: adding one palette entry lost the others"
-    && lib.assertMsg (recoloured.deployed.color_faded_red == "#111111" && recoloured.layer == "#111111")
+    && lib.assertMsg (recoloured.deployed == "#111111" && recoloured.layer == "#111111")
     "consumer-starship-layers: changing a palette entry did not reach both starship and the layers"
     && lib.assertMsg (refused {dots.shell.starship.layers.kinds.nix-shell.colors = ["color_nope" "#00ff00"];})
     "consumer-starship-layers: a colour name that is not in the palette evaluated"
@@ -200,14 +226,14 @@
     "consumer-starship-layers: a kind with a single colour evaluated (a nested layer of it would look like its parent)"
     && lib.assertMsg (!(builtins.tryEval (eval {dots.shell.starship.layers.kinds.direnv.colors = ["#98971a" "#98971A"];}).activationPackage.drvPath).success)
     "consumer-starship-layers: a kind whose two colours are the same one evaluated"
-    && lib.assertMsg (refused {dots.shell.starship.layers.ssh.color = "color_faded_red";})
-    "consumer-starship-layers: an ssh colour that is a layer's, by name, evaluated (the arrow between them would not show)"
-    && lib.assertMsg (refused {dots.shell.starship.layers.ssh.color = "#9D0006";})
+    && lib.assertMsg (refused {dots.shell.starship.layers.ssh.color = layerColour;})
+    "consumer-starship-layers: an ssh colour that is a layer's, as the layer names it, evaluated (the arrow between them would not show)"
+    && lib.assertMsg (refused {dots.shell.starship.layers.ssh.color = lib.toUpper layerHex;})
     "consumer-starship-layers: an ssh colour that is a layer's, by its hex, evaluated"
     && lib.assertMsg (!refused {
       dots.shell.starship.layers.ssh = {
         enable = false;
-        color = "color_faded_red";
+        color = layerColour;
       };
     })
     "consumer-starship-layers: the ssh colour was checked with the segment off"
