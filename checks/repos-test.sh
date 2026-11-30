@@ -523,6 +523,66 @@ check "nested: ...so the superproject pinning it is refused" \
 check "nested: ...and its remote is unchanged" [ "$(git --git-dir="$root/n-super.git" rev-parse main)" = "$super_before" ]
 unset REPOS_NESTED
 
+# Extra repositories (REPOS_EXTRA, ID -> directory): x/home is a checkout outside
+# the root with a submodule, x/dup has the ID of a repository under the root, and
+# x/missing is declared but not cloned on this machine. They are listed, fetched,
+# pulled and pushed like the others; the owner filter, exclude, the integration
+# map and nested all read the declared ID.
+xh=$root/elsewhere/home
+git init -q --bare "$root/x-home.git"
+git clone -q "$root/x-home.git" "$xh" 2>/dev/null
+commit "$xh" f "1" "one"
+git -C "$xh" push -q -u origin main 2>/dev/null
+git -C "$xh" submodule add -q "$root/n-plainsub.git" sub
+git -C "$xh" commit -q -m "chore: sub"
+git -C "$xh" push -q origin main 2>/dev/null
+mkdir -p "$g/x"
+git init -q "$g/x/dup"
+git init -q "$root/elsewhere/dup"
+export REPOS_EXTRA="{\"x/home\":\"$xh/\",\"x/dup\":\"$root/elsewhere/dup\",\"x/missing\":\"$root/elsewhere/missing\"}"
+ids() { jq -r '.repos | map(.id) | join(",")' <<<"$json"; }
+json=$(REPOS_OWNERS='["x"]' repos --json)
+check "extra: listed by its declared ID; one not cloned here is skipped" [ "$(ids)" = "x/dup,x/home" ]
+check "extra: its path is where it is (a trailing slash dropped)" is x/home .path "$xh"
+check "extra: owner and name come from the ID" is x/home '[.owner, .name] | join(",")' "x,home"
+check "extra: it is described like any other" is x/home '[.branch, .upstream, .dirty] | map(tostring) | join(",")' "main,origin/main,0"
+check "extra: it replaces a repository of the same ID under the root" is x/dup .path "$root/elsewhere/dup"
+check "extra: ...which is not listed twice" [ "$(jq '[.repos[] | select(.id == "x/dup")] | length' <<<"$json")" = 1 ]
+json=$(REPOS_OWNERS='["o"]' repos --json)
+check "extra: the owner filter reads its ID" not listed x/home
+json=$(REPOS_OWNERS='["x"]' REPOS_EXCLUDE='["x/home"]' repos --json)
+check "extra: exclude reads its ID" [ "$(ids)" = "x/dup" ]
+json=$(REPOS_OWNERS='["x"]' REPOS_INTEGRATION='{"x/home":"trunk"}' repos --json)
+check "extra: the integration map reads its ID" is x/home .integration trunk
+check "extra: path" [ "$(repos path x/home)" = "$xh" ]
+repos path x/missing >/dev/null 2>&1
+check "extra: a declared one that is not there is exit 2" [ $? -eq 2 ]
+json=$(REPOS_OWNERS='["x"]' REPOS_NESTED='["x/home"]' repos --json)
+check "extra: nested: its submodule is x/home/sub, after it" [ "$(ids)" = "x/dup,x/home,x/home/sub" ]
+check "extra: nested: parent and path" is x/home/sub '[.parent, .path] | join(",")' "x/home,$xh/sub"
+check "extra: nested: path of a submodule" [ "$(REPOS_NESTED='["x/home"]' repos path x/home/sub)" = "$xh/sub" ]
+out=$(REPOS_OWNERS='["x"]' REPOS_NESTED='["x/home"]' repos fetch)
+check "extra: a bare fetch covers it and its submodule" grep -qx "x/home: fetched" <<<"$out" && grep -qx "x/home/sub: fetched" <<<"$out"
+out=$(REPOS_OWNERS='["o"]' repos fetch)
+check "extra: ...and not when its owner is filtered out" not grep -q "^x/" <<<"$out"
+# Another clone pushes; pull takes it, then a local commit is pushed.
+git clone -q "$root/x-home.git" "$root/other-xhome" 2>/dev/null
+commit "$root/other-xhome" r "1" "remote"
+git -C "$root/other-xhome" push -q origin main
+out=$(REPOS_OWNERS='["x"]' repos pull x/home)
+check "extra: pull" grep -qx "x/home: pulled 1" <<<"$out"
+commit "$xh" l "1" "local"
+out=$(REPOS_OWNERS='["x"]' repos push x/home)
+check "extra: push" grep -qx "x/home: main: pushed 1" <<<"$out" &&
+  [ "$(git --git-dir="$root/x-home.git" rev-parse main)" = "$(git -C "$xh" rev-parse main)" ]
+# The config file carries it too (what package.nix writes).
+unset REPOS_EXTRA
+printf '{"root":"%s","owners":["x"],"extra":{"x/home":"%s"}}\n' "$g" "$xh" >"$root/extra-config.json"
+json=$(REPOS_CONFIG=$root/extra-config.json repos --json)
+check "extra: from the config file" [ "$(ids)" = "x/dup,x/home" ] && is x/home .path "$xh"
+json=$(REPOS_OWNERS='["x"]' repos --json)
+check "extra: unset, the one under the root is listed again" is x/dup .path "$g/x/dup" && not listed x/home
+
 repos nonsense >/dev/null 2>&1
 check "unknown command is usage (64)" [ $? -eq 64 ]
 
