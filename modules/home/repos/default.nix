@@ -64,8 +64,11 @@ in {
         holds a repository: `git submodule foreach` visits it whether or not git
         has initialised it) is listed right after its superproject as
         `<owner>/<name>/<path>`, and a fetch, pull or push of the superproject,
-        bare or named, covers it as well. Which submodules a clone has checked
-        out is that clone's own choice, so machines can carry different ones.
+        bare or named, covers it as well. Submodules of submodules count too,
+        at any depth (`<owner>/<name>/a/b` is `b` inside `a`), and a push takes
+        each repository after everything under it. Which submodules a clone has
+        checked out is that clone's own choice, so machines can carry different
+        ones.
       '';
     };
 

@@ -28,12 +28,14 @@
 # initialised it or counts it as active) is listed as a repository
 # of its own, ID `<owner>/<name>/<path>`, right after its superproject, and a
 # `fetch`, `pull` or `push` of the superproject, bare or named, covers them
-# too. Which submodules a clone has checked out is the per-host choice; this
-# only follows git's own state. A push takes the nested ones before their
-# superproject, and pushes the superproject with git's own guard
-# (`--recurse-submodules=check`), so a superproject commit never reaches its
-# remote before the submodule commits it pins have reached theirs. A submodule's `.git` may be a file (git's
-# absorbed layout) or a directory.
+# too. Submodules of submodules count too, at any depth (`<owner>/<name>/a/b`
+# is b inside a inside <owner>/<name>); `parent` says which repository holds
+# one, as git reports it. Which submodules a clone has checked out is the
+# per-host choice; this only follows git's own state. A push takes every
+# repository after all that is nested under it, and pushes each one with git's own guard
+# (`--recurse-submodules=check`), so a commit never reaches its remote before
+# the submodule commits it pins have reached theirs, at every level. A
+# submodule's `.git` may be a file (git's absorbed layout) or a directory.
 # `nestedOwners` is the same for every repository of the named owners, without
 # naming each: for someone whose submodules are all their own work. It goes by
 # the owner of the superproject's ID, not by where each submodule points, so a
@@ -205,12 +207,17 @@ repo_id() {
 # is_nested ID: whether ID is in `nested`, or its owner in `nestedOwners`.
 is_nested() {
   [ "$nested" != "[]" ] || [ "$nested_owners" != "[]" ] || return 1 # the usual case: no jq per repository
+  # The ID of a submodule at any depth starts with its repository's own
+  # `<owner>/<name>`, which is what `nested` names; the owner is its first part.
   jq -n -e --arg id "$1" --argjson n "$nested" --argjson no "$nested_owners" \
-    '(($n | index($id)) != null) or (($no | index($id | split("/")[0])) != null)' >/dev/null
+    '($id | split("/")) as $p | (($n | index($p[:2] | join("/"))) != null) or (($no | index($p[0])) != null)' >/dev/null
 }
 
 # with_nested DIR: DIR, then, when it is nested (see is_nested), the directory
-# of each submodule checked out in it that is not excluded.
+# of every submodule checked out under it, at any depth (a submodule's own
+# submodules too), that is not excluded. The listing is depth first, each
+# submodule right before its own: a parent always precedes its descendants.
+# Excluding a submodule's ID leaves out everything under it as well.
 with_nested() {
   local dir=$1 id
   id=$(repo_id "$dir")
@@ -220,11 +227,13 @@ with_nested() {
   [ -f "$dir/.gitmodules" ] || return 0
   is_nested "$id" || return 0
   local sub
-  # $sm_path is set by `git submodule foreach` (relative to the superproject).
+  # $displaypath is set by `git submodule foreach`: the submodule's path from
+  # the directory it was started in, whatever the depth.
   # shellcheck disable=SC2016
-  git -C "$dir" submodule foreach --quiet 'printf "%s\n" "$sm_path"' 2>/dev/null |
+  git -C "$dir" submodule foreach --recursive --quiet 'printf "%s\n" "$displaypath"' 2>/dev/null |
     while IFS= read -r sub; do
-      jq -n -e --arg id "$id/$sub" --argjson ex "$exclude" '$ex | index($id) == null' >/dev/null &&
+      jq -n -e --arg id "$id/$sub" --argjson ex "$exclude" \
+        '$ex | all(. as $e | $id != $e and (($id | startswith($e + "/")) | not))' >/dev/null &&
         printf '%s\n' "$dir/$sub"
     done
 }
@@ -246,17 +255,21 @@ chosen_dirs() {
 }
 
 # children_first: reorder `dirs` (as chosen_dirs leaves it, each superproject
-# followed by its nested ones) so that the nested ones come before their
-# superproject. For push: a submodule's commits go up before the superproject
-# commits that pin them.
+# followed by all of its nested ones, depth first, a parent before its own
+# children) so that every repository comes after everything nested under it.
+# For push: a submodule's commits go up before the commits that pin them, at
+# every level. Reversing a depth-first listing does exactly that; the order of
+# unrelated repositories is kept.
 children_first() {
-  local ordered=() i=0 j n=${#dirs[@]} parent
+  local ordered=() i=0 j k n=${#dirs[@]} parent
   while [ "$i" -lt "$n" ]; do
     parent=${dirs[i]}
     j=$((i + 1))
     while [ "$j" -lt "$n" ] && [[ ${dirs[j]} == "$parent"/* ]]; do
-      ordered+=("${dirs[j]}")
       j=$((j + 1))
+    done
+    for ((k = j - 1; k > i; k--)); do
+      ordered+=("${dirs[k]}")
     done
     ordered+=("$parent")
     i=$j
@@ -298,6 +311,18 @@ describe() {
   local id
   id=$(repo_id "$dir")
   g() { git -C "$dir" --no-optional-locks "$@"; }
+
+  # The repository this one is a submodule of, as its ID (empty for one that is
+  # not). Asked of git, not read off the ID: a submodule's path may hold
+  # slashes, and with submodules of submodules the ID alone cannot say where
+  # the parent ends. One that is not a listed repository (a superproject outside
+  # the root, say) does not count as a parent.
+  local parent_id="" super
+  super=$(g rev-parse --show-superproject-working-tree 2>/dev/null)
+  if [ -n "$super" ]; then
+    parent_id=$(repo_id "$super")
+    case $parent_id in /*) parent_id="" ;; esac
+  fi
 
   local branch detached=false
   branch=$(g symbolic-ref --short -q HEAD) || {
@@ -411,7 +436,7 @@ describe() {
   )
 
   jq -n -c \
-    --arg id "$id" --arg path "$dir" --arg branch "$branch" --argjson detached "$detached" \
+    --arg id "$id" --arg parent "$parent_id" --arg path "$dir" --arg branch "$branch" --argjson detached "$detached" \
     --arg integration "$integration" --arg upstream "$upstream" --arg remote "$remote" \
     --argjson ahead "$ahead" --argjson behind "$behind" --argjson dirty "$dirty" \
     --argjson fetched "$fetched" --argjson operation "$operation" \
@@ -419,7 +444,7 @@ describe() {
       id: $id,
       owner: ($id | split("/")[0]),
       name: ($id | split("/")[1:] | join("/")),
-      parent: (if ($id | split("/") | length) > 2 then ($id | split("/")[:2] | join("/")) else null end),
+      parent: (if $parent == "" then null else $parent end),
       path: $path,
       branch: $branch,
       detached: $detached,

@@ -25,12 +25,28 @@ bad() {
   printf 'FAIL  %s\n' "$1"
   fails=$((fails + 1))
 }
-check() { # check NAME CONDITION-COMMAND...
-  local name=$1
+# check NAME CONDITION...: several conditions are joined by an argument '&&' (quoted:
+# an unquoted && ends the check's own command, and whatever follows it is not
+# part of the assertion at all), and every one must hold. A condition that reads
+# stdin cannot be joined to another (the first would use it up): `has` is the
+# one for the last output.
+check() {
+  local name=$1 held=1 a
+  local cond=()
   shift
-  if "$@"; then ok "$name"; else bad "$name"; fi
+  for a in "$@" '&&'; do
+    if [ "$a" = '&&' ]; then
+      if [ "${#cond[@]}" -gt 0 ] && ! "${cond[@]}"; then held=0; fi
+      cond=()
+    else
+      cond+=("$a")
+    fi
+  done
+  if [ "$held" -eq 1 ]; then ok "$name"; else bad "$name"; fi
 }
 not() { ! "$@"; }
+# has LINE: whether the last output ($out) has exactly that line
+has() { grep -qx -- "$1" <<<"$out"; }
 # field ID JQ-EXPR: that field of the repository ID in the last status
 field() { jq -r --arg id "$1" ".repos[] | select(.id == \$id) | $2" <<<"$json"; }
 is() { [ "$(field "$1" "$2")" = "$3" ]; }
@@ -313,18 +329,18 @@ rm -rf "$g/p/up/newdir"
 out=$(REPOS_OWNERS='["p"]' repos pull 2>&1)
 code=$?
 check "pull: one not fast-forwarded is exit 3" [ "$code" -eq 3 ]
-check "pull: a clean one behind is pulled" grep -qx "p/up: pulled 1" <<<"$out"
-check "pull: local changes the pull does not touch do not stop it" grep -qx "p/dirty-ok: pulled 1" <<<"$out"
+check "pull: a clean one behind is pulled" has "p/up: pulled 1"
+check "pull: local changes the pull does not touch do not stop it" has "p/dirty-ok: pulled 1"
 check "pull: ...and are kept" [ "$(cat "$g/p/dirty-ok/g")" = local ]
-check "pull: the filter's size-only change does not stop it" grep -qx "p/filter: pulled 1" <<<"$out"
-check "pull: local changes in the way are refused" grep -qx "p/blocked: not pulled: local changes are in the way" <<<"$out"
+check "pull: the filter's size-only change does not stop it" has "p/filter: pulled 1"
+check "pull: local changes in the way are refused" has "p/blocked: not pulled: local changes are in the way"
 check "pull: ...and kept" [ "$(cat "$g/p/blocked/f")" = local ]
-check "pull: a diverged branch is refused" grep -qx "p/diverged: not pulled: diverged from its upstream" <<<"$out"
+check "pull: a diverged branch is refused" has "p/diverged: not pulled: diverged from its upstream"
 check "pull: ...and not merged" [ "$(git -C "$g/p/diverged" rev-list --count --merges HEAD)" = 0 ]
-check "pull: one in step is up to date" grep -qx "p/pusher: up to date" <<<"$out"
+check "pull: one in step is up to date" has "p/pusher: up to date"
 out=$(REPOS_OWNERS='["p"]' repos pull p/up 2>&1)
 code=$?
-check "pull: one named, nothing to do, exit 0" [ "$code" -eq 0 ] && [ "$out" = "p/up: up to date" ]
+check "pull: one named, nothing to do, exit 0" [ "$code" -eq 0 ] '&&' [ "$out" = "p/up: up to date" ]
 out=$(repos pull o/legacy q/x 2>&1)
 code=$?
 check "pull: no remote is not an error" [ "$code" -eq 0 ]
@@ -397,29 +413,29 @@ out=$(REPOS_OWNERS='["s"]' repos push 2>&1)
 code=$?
 printf '%s\n' "$out" | sed 's/^/      /'
 check "push: one refused is exit 3" [ "$code" -eq 3 ]
-check "push: ahead is pushed" grep -qx "s/ahead: main: pushed 1" <<<"$out"
+check "push: ahead is pushed" has "s/ahead: main: pushed 1"
 check "push: ...and the origin has it" [ "$(on_origin ahead)" = "$(heads ahead)" ]
-check "push: diverged with a clean merge is merged and pushed" grep -qx "s/clean: main: merged origin/main, pushed 2" <<<"$out"
-check "push: ...a merge commit with both sides" [ "$(git -C "$g/s/clean" rev-list --count --merges HEAD)" = 1 ] &&
-  [ "$(cat "$g/s/clean/g")" = 2 ] && [ "$(cat "$g/s/clean/h")" = 1 ]
+check "push: diverged with a clean merge is merged and pushed" has "s/clean: main: merged origin/main, pushed 2"
+check "push: ...a merge commit with both sides" [ "$(git -C "$g/s/clean" rev-list --count --merges HEAD)" = 1 ] '&&' \
+  [ "$(cat "$g/s/clean/g")" = 2 ] '&&' [ "$(cat "$g/s/clean/h")" = 1 ]
 check "push: ...the tree is clean after" [ -z "$(git -C "$g/s/clean" status --porcelain)" ]
 check "push: ...and the origin has it" [ "$(on_origin clean)" = "$(heads clean)" ]
-check "push: a conflicting merge is refused" grep -qx "s/conflict: main: not pushed: diverged from origin/main, and merging it conflicts in 1 file(s)" <<<"$out"
-check "push: ...nothing moved, locally or on the origin" [ "$(heads conflict)" = "$conflict_head" ] && [ "$(on_origin conflict)" = "$conflict_origin" ]
-check "push: ...and the tree is untouched" [ -z "$(git -C "$g/s/conflict" status --porcelain)" ] && [ "$(cat "$g/s/conflict/g")" = local ]
+check "push: a conflicting merge is refused" has "s/conflict: main: not pushed: diverged from origin/main, and merging it conflicts in 1 file(s)"
+check "push: ...nothing moved, locally or on the origin" [ "$(heads conflict)" = "$conflict_head" ] '&&' [ "$(on_origin conflict)" = "$conflict_origin" ]
+check "push: ...and the tree is untouched" [ -z "$(git -C "$g/s/conflict" status --porcelain)" ] '&&' [ "$(cat "$g/s/conflict/g")" = local ]
 check "push: a modify/delete conflict is refused" grep -q "^s/delete: main: not pushed: diverged from origin/main, and merging it conflicts" <<<"$out"
-check "push: a clean merge with local changes in the way is refused" grep -qx "s/inway: main: not pushed: diverged from origin/main; it merges cleanly, but local changes are in the way" <<<"$out"
-check "push: ...the change is kept and nothing moved" [ "$(cat "$g/s/inway/g")" = uncommitted ] && [ "$(heads inway)" = "$inway_head" ]
-check "push: a branch not checked out is merged and pushed" grep -qx "s/side: topic: merged origin/topic, pushed 2" <<<"$out"
-check "push: ...without touching the worktree" [ "$(git -C "$g/s/side" symbolic-ref --short HEAD)" = main ] && [ "$(cat "$g/s/side/f")" = uncommitted ]
+check "push: a clean merge with local changes in the way is refused" has "s/inway: main: not pushed: diverged from origin/main; it merges cleanly, but local changes are in the way"
+check "push: ...the change is kept and nothing moved" [ "$(cat "$g/s/inway/g")" = uncommitted ] '&&' [ "$(heads inway)" = "$inway_head" ]
+check "push: a branch not checked out is merged and pushed" has "s/side: topic: merged origin/topic, pushed 2"
+check "push: ...without touching the worktree" [ "$(git -C "$g/s/side" symbolic-ref --short HEAD)" = main ] '&&' [ "$(cat "$g/s/side/f")" = uncommitted ]
 check "push: ...and the origin has it" [ "$(on_origin side topic)" = "$(git -C "$g/s/side" rev-parse topic)" ]
-check "push: an upstream of another name is refused" grep -qx "s/rename: mine: not pushed: its upstream origin/main has another name (push it by hand)" <<<"$out"
+check "push: an upstream of another name is refused" has "s/rename: mine: not pushed: its upstream origin/main has another name (push it by hand)"
 check "push: ...and not pushed" [ "$(on_origin rename)" != "$(heads rename)" ]
-check "push: a branch with no upstream is left alone" grep -qx "s/still: nothing to push" <<<"$out"
+check "push: a branch with no upstream is left alone" has "s/still: nothing to push"
 check "push: ...and not published" not git --git-dir="$root/s-still.git" rev-parse -q --verify unpublished
 out=$(repos push s/ahead 2>&1)
 code=$?
-check "push: again, nothing to push, exit 0" [ "$code" -eq 0 ] && [ "$out" = "s/ahead: nothing to push" ]
+check "push: again, nothing to push, exit 0" [ "$code" -eq 0 ] '&&' [ "$out" = "s/ahead: nothing to push" ]
 out=$(repos push o/legacy 2>&1)
 check "push: no remote says so" [ "$out" = "o/legacy: no remote" ]
 
@@ -452,7 +468,7 @@ export REPOS_NESTED='["n/super"]'
 json=$(REPOS_OWNERS='["n"]' REPOS_EXCLUDE='["n/super/skipped"]' repos --json)
 check "nested: checked-out submodules listed after their superproject" \
   [ "$(jq -r '.repos | map(.id) | join(",")' <<<"$json")" = "n/plain,n/super,n/super/other,n/super/paper" ]
-check "nested: .git a directory or a file both count" [ -d "$S/paper/.git" ] && [ -f "$S/other/.git" ]
+check "nested: .git a directory or a file both count" [ -d "$S/paper/.git" ] '&&' [ -f "$S/other/.git" ]
 check "nested: owner, name and parent" is n/super/paper '[.owner, .name, .parent] | join(",")' "n,super/paper,n/super"
 check "nested: a superproject has no parent" is n/super .parent null
 check "nested: on its branch with its upstream" is n/super/other '[.branch, .upstream] | join(",")' "main,origin/main"
@@ -473,9 +489,9 @@ out=$(REPOS_EXCLUDE='["n/super/skipped"]' repos push n/super 2>&1)
 code=$?
 printf '%s\n' "$out" | sed 's/^/      /'
 check "nested: push of the superproject covers them, exit 0" [ "$code" -eq 0 ]
-check "nested: ...superproject" grep -qx "n/super: nothing to push" <<<"$out"
-check "nested: ...a clone in place" grep -qx "n/super/paper: main: pushed 1" <<<"$out"
-check "nested: ...an absorbed one" grep -qx "n/super/other: main: pushed 1" <<<"$out"
+check "nested: ...superproject" has "n/super: nothing to push"
+check "nested: ...a clone in place" has "n/super/paper: main: pushed 1"
+check "nested: ...an absorbed one" has "n/super/other: main: pushed 1"
 check "nested: ...and the origin has it" [ "$(git --git-dir="$root/n-other.git" rev-parse main)" = "$(git -C "$S/other" rev-parse main)" ]
 check "nested: ...not the excluded one" not grep -q "skipped" <<<"$out"
 commit "$root/seed-paper" h "1" "paper: from another machine"
@@ -483,8 +499,8 @@ git -C "$root/seed-paper" pull -q --no-rebase 2>/dev/null
 git -C "$root/seed-paper" push -q origin main
 out=$(REPOS_EXCLUDE='["n/super/skipped"]' repos pull n/super 2>&1)
 printf '%s\n' "$out" | sed 's/^/      /'
-check "nested: pull of the superproject covers them" grep -qx "n/super/paper: pulled 2" <<<"$out" &&
-  grep -qx "n/super/other: up to date" <<<"$out" && grep -qx "n/super: up to date" <<<"$out"
+check "nested: pull of the superproject covers them" has "n/super/paper: pulled 2" '&&' \
+  has "n/super/other: up to date" '&&' has "n/super: up to date"
 json=$(REPOS_OWNERS='["n"]' repos --json)
 check "nested: an absorbed one's fetch time is read" [ "$(field n/super/other .fetched)" != null ]
 check "nested: an absorbed one has no linked worktree" is n/super/other '.worktrees | length' 1
@@ -502,8 +518,8 @@ code=$?
 printf '%s\n' "$out" | sed 's/^/      /'
 check "nested: push takes the submodule before its superproject" \
   [ "$(grep -n '^n/super/paper: ' <<<"$out" | cut -d: -f1)" -lt "$(grep -n '^n/super: ' <<<"$out" | cut -d: -f1)" ]
-check "nested: ...both pushed, exit 0" [ "$code" -eq 0 ] && grep -qx "n/super/paper: main: pushed 1" <<<"$out" &&
-  grep -qx "n/super: main: pushed 1" <<<"$out"
+check "nested: ...both pushed, exit 0" [ "$code" -eq 0 ] '&&' has "n/super/paper: main: pushed 1" '&&' \
+  has "n/super: main: pushed 1"
 # other's own push is refused (its remote conflicts), so the superproject commit
 # pinning other's unpushed commit must not go up either.
 git -C "$root/seed-other" pull -q --no-rebase 2>/dev/null
@@ -516,10 +532,10 @@ super_before=$(git --git-dir="$root/n-super.git" rev-parse main)
 out=$(REPOS_EXCLUDE='["n/super/skipped"]' repos push n/super 2>&1)
 code=$?
 printf '%s\n' "$out" | sed 's/^/      /'
-check "nested: the submodule's push is refused" [ "$code" -eq 3 ] &&
-  grep -qx "n/super/other: main: not pushed: diverged from origin/main, and merging it conflicts in 1 file(s)" <<<"$out"
+check "nested: the submodule's push is refused" [ "$code" -eq 3 ] '&&' \
+  has "n/super/other: main: not pushed: diverged from origin/main, and merging it conflicts in 1 file(s)"
 check "nested: ...so the superproject pinning it is refused" \
-  grep -qx "n/super: main: not pushed: it pins commits of other that are on no remote (push those first)" <<<"$out"
+  has "n/super: main: not pushed: it pins commits of other that are on no remote (push those first)"
 check "nested: ...and its remote is unchanged" [ "$(git --git-dir="$root/n-super.git" rev-parse main)" = "$super_before" ]
 unset REPOS_NESTED
 
@@ -562,7 +578,7 @@ check "extra: nested: its submodule is x/home/sub, after it" [ "$(ids)" = "x/dup
 check "extra: nested: parent and path" is x/home/sub '[.parent, .path] | join(",")' "x/home,$xh/sub"
 check "extra: nested: path of a submodule" [ "$(REPOS_NESTED='["x/home"]' repos path x/home/sub)" = "$xh/sub" ]
 out=$(REPOS_OWNERS='["x"]' REPOS_NESTED='["x/home"]' repos fetch)
-check "extra: a bare fetch covers it and its submodule" grep -qx "x/home: fetched" <<<"$out" && grep -qx "x/home/sub: fetched" <<<"$out"
+check "extra: a bare fetch covers it and its submodule" has "x/home: fetched" '&&' has "x/home/sub: fetched"
 out=$(REPOS_OWNERS='["o"]' repos fetch)
 check "extra: ...and not when its owner is filtered out" not grep -q "^x/" <<<"$out"
 # Another clone pushes; pull takes it, then a local commit is pushed.
@@ -570,18 +586,18 @@ git clone -q "$root/x-home.git" "$root/other-xhome" 2>/dev/null
 commit "$root/other-xhome" r "1" "remote"
 git -C "$root/other-xhome" push -q origin main
 out=$(REPOS_OWNERS='["x"]' repos pull x/home)
-check "extra: pull" grep -qx "x/home: pulled 1" <<<"$out"
+check "extra: pull" has "x/home: pulled 1"
 commit "$xh" l "1" "local"
 out=$(REPOS_OWNERS='["x"]' repos push x/home)
-check "extra: push" grep -qx "x/home: main: pushed 1" <<<"$out" &&
+check "extra: push" has "x/home: main: pushed 1" '&&' \
   [ "$(git --git-dir="$root/x-home.git" rev-parse main)" = "$(git -C "$xh" rev-parse main)" ]
 # The config file carries it too (what package.nix writes).
 unset REPOS_EXTRA
 printf '{"root":"%s","owners":["x"],"extra":{"x/home":"%s"}}\n' "$g" "$xh" >"$root/extra-config.json"
 json=$(REPOS_CONFIG=$root/extra-config.json repos --json)
-check "extra: from the config file" [ "$(ids)" = "x/dup,x/home" ] && is x/home .path "$xh"
+check "extra: from the config file" [ "$(ids)" = "x/dup,x/home" ] '&&' is x/home .path "$xh"
 json=$(REPOS_OWNERS='["x"]' repos --json)
-check "extra: unset, the one under the root is listed again" is x/dup .path "$g/x/dup" && not listed x/home
+check "extra: unset, the one under the root is listed again" is x/dup .path "$g/x/dup" '&&' not listed x/home
 
 # nestedOwners (REPOS_NESTED_OWNERS): every repository of the named owners counts
 # as nested, without naming each. With nothing in `nested`, n/plain's submodule
@@ -596,14 +612,92 @@ check "nestedOwners: parent" is n/plain/sub .parent n/plain
 json=$(REPOS_EXTRA=$xtra REPOS_OWNERS='["n","x"]' REPOS_NESTED='[]' REPOS_NESTED_OWNERS='[]' REPOS_EXCLUDE='["n/super/skipped"]' repos --json)
 check "nestedOwners: off, no submodule is listed" [ "$(ids)" = "n/plain,n/super,x/dup,x/home" ]
 json=$(REPOS_EXTRA=$xtra REPOS_OWNERS='["n","x"]' REPOS_NESTED='["x/home"]' REPOS_NESTED_OWNERS='["n"]' REPOS_EXCLUDE='["n/super/skipped"]' repos --json)
-check "nestedOwners: together with nested, both apply" listed x/home/sub && listed n/plain/sub
+check "nestedOwners: together with nested, both apply" listed x/home/sub '&&' listed n/plain/sub
 json=$(REPOS_OWNERS='["n"]' REPOS_NESTED_OWNERS='["n"]' REPOS_EXCLUDE='["n/super/skipped","n/plain/sub"]' repos --json)
-check "nestedOwners: exclude still names a submodule" not listed n/plain/sub && listed n/super/paper
+check "nestedOwners: exclude still names a submodule" not listed n/plain/sub '&&' listed n/super/paper
 out=$(REPOS_NESTED_OWNERS='["n"]' repos fetch n/plain)
-check "nestedOwners: a named fetch covers the submodule" grep -qx "n/plain/sub: fetched" <<<"$out"
+check "nestedOwners: a named fetch covers the submodule" has "n/plain/sub: fetched"
 printf '{"root":"%s","owners":["n"],"nestedOwners":["n"]}\n' "$g" >"$root/nested-owners-config.json"
 json=$(REPOS_NESTED='[]' REPOS_EXCLUDE='["n/super/skipped"]' REPOS_CONFIG=$root/nested-owners-config.json repos --json)
 check "nestedOwners: from the config file" listed n/plain/sub
+
+# Submodules of submodules: d/top holds mid (cloned in place), which holds leaf
+# (a plain path) and vendor/lib (a path with a slash), both added by git (their
+# .git a file). Each level is a repository of its own, and each repository
+# comes after everything under it when pushing.
+for p in leaf lib mid top; do git init -q --bare "$root/d-$p.git"; done
+for p in leaf lib; do
+  git clone -q "$root/d-$p.git" "$root/seed-d-$p" 2>/dev/null
+  commit "$root/seed-d-$p" f "1" "one"
+  git -C "$root/seed-d-$p" push -q origin main
+done
+git clone -q "$root/d-mid.git" "$root/seed-d-mid" 2>/dev/null
+commit "$root/seed-d-mid" f "1" "one"
+git -C "$root/seed-d-mid" submodule add -q "$root/d-leaf.git" leaf
+git -C "$root/seed-d-mid" submodule add -q "$root/d-lib.git" vendor/lib
+git -C "$root/seed-d-mid" commit -q -m "subs"
+git -C "$root/seed-d-mid" push -q origin main
+mkdir -p "$g/d"
+git clone -q "$root/d-top.git" "$g/d/top" 2>/dev/null
+D=$g/d/top
+git clone -q "$root/d-mid.git" "$D/mid"
+git -C "$D/mid" submodule update --init -q
+git -C "$D/mid/leaf" switch -q main
+git -C "$D" submodule add -q "$root/d-mid.git" mid
+git -C "$D" commit -q -m "chore: mid"
+git -C "$D" push -q -u origin main 2>/dev/null
+deep() { REPOS_OWNERS='["d"]' REPOS_NESTED='["d/top"]' "$@"; }
+json=$(deep repos --json)
+check "deep: every level is listed, each after its parent" \
+  [ "$(ids)" = "d/top,d/top/mid,d/top/mid/leaf,d/top/mid/vendor/lib" ]
+check "deep: parent is the repository holding it" is d/top/mid/leaf .parent d/top/mid '&&' \
+  is d/top/mid/vendor/lib .parent d/top/mid '&&' is d/top/mid .parent d/top '&&' is d/top .parent null
+check "deep: owner and name" is d/top/mid/vendor/lib '[.owner, .name] | join(",")' "d,top/mid/vendor/lib"
+check "deep: path of the deepest" [ "$(repos path d/top/mid/vendor/lib)" = "$D/mid/vendor/lib" ]
+json=$(REPOS_OWNERS='["d"]' REPOS_NESTED='["d/top"]' REPOS_EXCLUDE='["d/top/mid"]' repos --json)
+check "deep: excluding a submodule leaves out what is under it" [ "$(ids)" = "d/top" ]
+json=$(REPOS_OWNERS='["d"]' REPOS_NESTED='[]' repos --json)
+check "deep: not nested, none of it" [ "$(ids)" = "d/top" ]
+json=$(REPOS_OWNERS='["d"]' REPOS_NESTED='[]' REPOS_NESTED_OWNERS='["d"]' repos --json)
+check "deep: nestedOwners reaches every level" [ "$(ids)" = "d/top,d/top/mid,d/top/mid/leaf,d/top/mid/vendor/lib" ]
+out=$(deep repos fetch d/top)
+check "deep: a named fetch covers every level" has "d/top/mid/leaf: fetched" '&&' \
+  has "d/top/mid/vendor/lib: fetched"
+# A new leaf commit, pinned by mid, pinned by top: all three go up, leaf first.
+commit "$D/mid/leaf" k "1" "leaf: new"
+git -C "$D/mid" add leaf
+git -C "$D/mid" commit -q -m "chore: pin leaf"
+git -C "$D" add mid
+git -C "$D" commit -q -m "chore: pin mid"
+out=$(deep repos push d/top 2>&1)
+code=$?
+printf '%s\n' "$out" | sed 's/^/      /'
+line() { grep -n "^$1: " <<<"$out" | head -n 1 | cut -d: -f1; }
+check "deep: push, exit 0, each level pushed" [ "$code" -eq 0 ] '&&' has "d/top/mid/leaf: main: pushed 1" '&&' \
+  has "d/top/mid: main: pushed 1" '&&' has "d/top: main: pushed 1"
+check "deep: ...leaf before mid before top" \
+  [ "$(line d/top/mid/leaf)" -lt "$(line d/top/mid)" ] '&&' [ "$(line d/top/mid)" -lt "$(line d/top)" ]
+# leaf's own push is refused (its remote conflicts): mid pins it, top pins mid, so
+# neither may go up, and the remote of top is unchanged.
+git -C "$root/seed-d-leaf" pull -q --no-rebase 2>/dev/null
+commit "$root/seed-d-leaf" f "remote" "leaf: remote"
+git -C "$root/seed-d-leaf" push -q origin main
+commit "$D/mid/leaf" f "local" "leaf: local"
+git -C "$D/mid" add leaf
+git -C "$D/mid" commit -q -m "chore: pin leaf again"
+git -C "$D" add mid
+git -C "$D" commit -q -m "chore: pin mid again"
+top_before=$(git --git-dir="$root/d-top.git" rev-parse main)
+mid_before=$(git --git-dir="$root/d-mid.git" rev-parse main)
+out=$(deep repos push d/top 2>&1)
+code=$?
+printf '%s\n' "$out" | sed 's/^/      /'
+check "deep: the deepest refusal holds back every level above it" [ "$code" -eq 3 ] '&&' \
+  has "d/top/mid/leaf: main: not pushed: diverged from origin/main, and merging it conflicts in 1 file(s)" '&&' \
+  has "d/top/mid: main: not pushed: it pins commits of leaf that are on no remote (push those first)" '&&' \
+  has "d/top: main: not pushed: it pins commits of mid that are on no remote (push those first)"
+check "deep: ...and neither remote changed" [ "$(git --git-dir="$root/d-top.git" rev-parse main)" = "$top_before" ] '&&' \
+  [ "$(git --git-dir="$root/d-mid.git" rev-parse main)" = "$mid_before" ]
 
 repos nonsense >/dev/null 2>&1
 check "unknown command is usage (64)" [ $? -eq 64 ]
