@@ -23,8 +23,9 @@
 # it belongs to, not as a repository of its own. ID is `<owner>/<name>`.
 #
 # Nested repositories: a repository named in `nested` (IDs) brings its
-# submodules along. Each one checked out on this clone (initialised and
-# populated, as `git submodule foreach` counts them) is listed as a repository
+# submodules along. Each one checked out on this clone (its directory holds a
+# repository; `git submodule foreach` visits it whether or not git has
+# initialised it or counts it as active) is listed as a repository
 # of its own, ID `<owner>/<name>/<path>`, right after its superproject, and a
 # `fetch`, `pull` or `push` of the superproject, bare or named, covers them
 # too. Which submodules a clone has checked out is the per-host choice; this

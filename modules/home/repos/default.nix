@@ -60,12 +60,12 @@ in {
       example = ["thecathe/latex-papers"];
       description = ''
         Repositories (`<owner>/<name>`) whose submodules count as repositories
-        too. Each submodule checked out on this machine's clone (initialised and
-        populated) is listed right after its superproject as
+        too. Each submodule checked out on this machine's clone (its directory
+        holds a repository: `git submodule foreach` visits it whether or not git
+        has initialised it) is listed right after its superproject as
         `<owner>/<name>/<path>`, and a fetch, pull or push of the superproject,
         bare or named, covers it as well. Which submodules a clone has checked
-        out is that clone's own choice (`git submodule init`/`deinit`), so
-        machines can carry different ones.
+        out is that clone's own choice, so machines can carry different ones.
       '';
     };
 
