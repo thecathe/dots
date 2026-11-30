@@ -22,6 +22,15 @@
 # whose `.git` is a file is a linked worktree: it is listed under the repository
 # it belongs to, not as a repository of its own. ID is `<owner>/<name>`.
 #
+# Nested repositories: a repository named in `nested` (IDs) brings its
+# submodules along. Each one checked out on this clone (initialised and
+# populated, as `git submodule foreach` counts them) is listed as a repository
+# of its own, ID `<owner>/<name>/<path>`, right after its superproject, and a
+# `fetch`, `pull` or `push` of the superproject, bare or named, covers them
+# too. Which submodules a clone has checked out is the per-host choice; this
+# only follows git's own state. A submodule's `.git` may be a file (git's
+# absorbed layout) or a directory.
+#
 # Per repository: the branch (or the detached commit), the integration branch
 # (REPOS_INTEGRATION, a JSON map of ID to branch; else main, else master, else
 # the current branch), the upstream and how far ahead and behind it HEAD is,
@@ -36,11 +45,13 @@
 # `exclude` (IDs) and, when `owners` is not empty, those of any other owner. The
 # same set is what a bare `fetch`, `pull` or `push` covers. A repository named explicitly to a
 # subcommand (`path`, `branch-delete`, ...) is found whatever the filters say.
+# `exclude` can name a nested repository too.
 #
 # Configuration: REPOS_CONFIG names a JSON file {root, integration, exclude,
-# owners} (written by package.nix from the dots.repos options); REPOS_ROOT,
-# REPOS_INTEGRATION (the JSON map), REPOS_EXCLUDE and REPOS_OWNERS (JSON lists)
-# override its fields. Without either, the root is ~/Documents/git.
+# owners, nested} (written by package.nix from the dots.repos options);
+# REPOS_ROOT, REPOS_INTEGRATION (the JSON map), REPOS_EXCLUDE, REPOS_OWNERS and
+# REPOS_NESTED (JSON lists) override its fields. Without either, the root is
+# ~/Documents/git.
 #
 # Exit codes: 0 done, 2 a repository or branch was not found, 3 git refused
 # (unmerged branch, dirty worktree, failed fetch, a pull that could not
@@ -67,6 +78,7 @@ root=${root%/}
 integration_map=${REPOS_INTEGRATION:-$(conf '.integration' '{}')}
 exclude=${REPOS_EXCLUDE:-$(conf '.exclude' '[]')}
 owners=${REPOS_OWNERS:-$(conf '.owners' '[]')}
+nested=${REPOS_NESTED:-$(conf '.nested' '[]')}
 
 usage() {
   cat >&2 <<'EOF'
@@ -119,12 +131,50 @@ repo_dir() {
       exit 2
       ;;
   esac
-  local dir=$root/$id
-  if [ ! -d "$dir/.git" ]; then
+  local dir=$root/$id found
+  case $id in
+    */*/*) [ -e "$dir/.git" ] && found=1 ;; # a nested one: .git may be a file
+    *) [ -d "$dir/.git" ] && found=1 ;;
+  esac
+  if [ -z "${found:-}" ]; then
     echo "repos: no repository at $dir" >&2
     exit 2
   fi
   printf '%s\n' "$dir"
+}
+
+# with_nested DIR: DIR, then, when its ID is in `nested`, the directory of each
+# submodule checked out in it that is not excluded.
+with_nested() {
+  local dir=$1
+  local id=${dir#"$root"/}
+  printf '%s\n' "$dir"
+  [ "$nested" != "[]" ] || return 0 # the usual case: no jq per repository
+  jq -n -e --arg id "$id" --argjson n "$nested" '$n | index($id) != null' >/dev/null || return 0
+  local sub
+  # $sm_path is set by `git submodule foreach` (relative to the superproject).
+  # shellcheck disable=SC2016
+  git -C "$dir" submodule foreach --quiet 'printf "%s\n" "$sm_path"' 2>/dev/null |
+    while IFS= read -r sub; do
+      jq -n -e --arg id "$id/$sub" --argjson ex "$exclude" '$ex | index($id) == null' >/dev/null &&
+        printf '%s\n' "$dir/$sub"
+    done
+}
+
+# chosen_dirs [ID...]: into the array `dirs`, every listed repository (none
+# named) or the named ones, each followed by its nested ones. Exit 2 if a named
+# one is not found.
+chosen_dirs() {
+  dirs=()
+  if [ $# -eq 0 ]; then
+    mapfile -t dirs < <(repo_dirs)
+    return
+  fi
+  local id d
+  for id in "$@"; do
+    d=$(repo_dir "$id") || exit 2
+    mapfile -t -O "${#dirs[@]}" dirs < <(with_nested "$d")
+  done
 }
 
 # Every listed repository directory under the root, sorted: not excluded, and of
@@ -140,7 +190,7 @@ repo_dirs() {
       '($ex | index($id)) == null and ($ow | length == 0 or index($owner) != null)' >/dev/null; then
       continue
     fi
-    printf '%s\n' "$dir"
+    with_nested "$dir"
   done
 }
 
@@ -231,6 +281,9 @@ describe() {
   )
 
   # Worktrees, the main one first; a linked worktree's own changed paths too.
+  # git always lists the main worktree first, but in a submodule with an
+  # absorbed git directory it names that directory (.git/modules/...) as the
+  # main worktree's path, so the first is taken as the main one, at DIR.
   local worktrees
   worktrees=$(
     g worktree list --porcelain | awk -v RS= -F'\n' '{
@@ -241,11 +294,14 @@ describe() {
         else if ($i == "detached") det = "true"
         else if ($i == "bare") bare = "true"
       }
-      print path "\t" br "\t" det
+      print NR "\t" path "\t" br "\t" det
     }' |
-      while IFS=$'\t' read -r path wbranch wdet; do
+      while IFS=$'\t' read -r n path wbranch wdet; do
         local wdirty=null main=false
-        [ "$path" = "$dir" ] && main=true
+        if [ "$n" = 1 ]; then
+          main=true
+          path=$dir
+        fi
         if [ "$main" = false ] && [ -d "$path" ]; then
           wdirty=$(dirty_count "$path")
         fi
@@ -263,7 +319,8 @@ describe() {
     --argjson branches "$branches" --argjson worktrees "$worktrees" '{
       id: $id,
       owner: ($id | split("/")[0]),
-      name: ($id | split("/")[1]),
+      name: ($id | split("/")[1:] | join("/")),
+      parent: (if ($id | split("/") | length) > 2 then ($id | split("/")[:2] | join("/")) else null end),
       path: $path,
       branch: $branch,
       detached: $detached,
@@ -320,12 +377,7 @@ case $cmd in
   fetch)
     shift
     failed=0
-    if [ $# -eq 0 ]; then
-      mapfile -t dirs < <(repo_dirs)
-    else
-      dirs=()
-      for id in "$@"; do dirs+=("$(repo_dir "$id")"); done
-    fi
+    chosen_dirs "$@"
     for dir in "${dirs[@]}"; do
       id=${dir#"$root"/}
       if [ -z "$(git -C "$dir" remote)" ]; then
@@ -349,12 +401,7 @@ case $cmd in
     # way (only those the pull would touch are). Exit 3 if any was not pulled.
     shift
     refused=0
-    if [ $# -eq 0 ]; then
-      mapfile -t dirs < <(repo_dirs)
-    else
-      dirs=()
-      for id in "$@"; do dirs+=("$(repo_dir "$id")"); done
-    fi
+    chosen_dirs "$@"
     for dir in "${dirs[@]}"; do
       id=${dir#"$root"/}
       if [ -z "$(git -C "$dir" remote)" ]; then
@@ -410,12 +457,7 @@ case $cmd in
     # or "ID: not pushed: fetch failed: why". Exit 3 if any was not pushed.
     shift
     refused=0
-    if [ $# -eq 0 ]; then
-      mapfile -t dirs < <(repo_dirs)
-    else
-      dirs=()
-      for id in "$@"; do dirs+=("$(repo_dir "$id")"); done
-    fi
+    chosen_dirs "$@"
     first_error() { # the first error line of git's output
       local why
       why=$(grep -m 1 -E '^(fatal|error|remote): ' <<<"$1" | sed -E 's/^(fatal|error|remote): //')

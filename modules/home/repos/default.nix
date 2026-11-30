@@ -54,11 +54,26 @@ in {
       '';
     };
 
+    nested = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [];
+      example = ["thecathe/latex-papers"];
+      description = ''
+        Repositories (`<owner>/<name>`) whose submodules count as repositories
+        too. Each submodule checked out on this machine's clone (initialised and
+        populated) is listed right after its superproject as
+        `<owner>/<name>/<path>`, and a fetch, pull or push of the superproject,
+        bare or named, covers it as well. Which submodules a clone has checked
+        out is that clone's own choice (`git submodule init`/`deinit`), so
+        machines can carry different ones.
+      '';
+    };
+
     package = lib.mkOption {
       type = lib.types.package;
       default = import ./package.nix {
         inherit pkgs;
-        inherit (cfg) root exclude owners;
+        inherit (cfg) root exclude owners nested;
         integration = cfg.integrationBranch;
       };
       defaultText = lib.literalMD "the `repos` CLI built from the options above";

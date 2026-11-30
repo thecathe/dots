@@ -5,7 +5,8 @@
 # worktree at the top level (skipped as a repository); an excluded one; and,
 # near the end, a clean filter's size-only change, `pull` against one
 # origin with clones in each state it reports, and `push`, with a clone per
-# case and a second clone of each origin standing in for another machine. Run by
+# case and a second clone of each origin standing in for another machine; then
+# nested repositories (submodules counted as repositories). Run by
 # checks/repos.nix (repos, git and jq on PATH); run by hand the same way.
 set -u
 
@@ -421,6 +422,77 @@ code=$?
 check "push: again, nothing to push, exit 0" [ "$code" -eq 0 ] && [ "$out" = "s/ahead: nothing to push" ]
 out=$(repos push o/legacy 2>&1)
 check "push: no remote says so" [ "$out" = "o/legacy: no remote" ]
+
+# Nested: n/super lists its checked-out submodules (REPOS_NESTED). paper is a
+# clone added in place (its .git a directory), other is added by git (its .git
+# a file, the absorbed layout), absent is registered but not checked out here,
+# skipped is excluded by ID. n/plain has a submodule but is not nested.
+git config --global protocol.file.allow always # local submodule URLs
+for p in paper other absent skipped plainsub; do
+  git init -q --bare "$root/n-$p.git"
+  git clone -q "$root/n-$p.git" "$root/seed-$p" 2>/dev/null
+  commit "$root/seed-$p" f "1" "one"
+  git -C "$root/seed-$p" push -q origin main
+done
+mkdir -p "$g/n"
+git init -q --bare "$root/n-super.git"
+git clone -q "$root/n-super.git" "$g/n/super" 2>/dev/null
+S=$g/n/super
+git clone -q "$root/n-paper.git" "$S/paper"
+git -C "$S" submodule add -q "$root/n-paper.git" paper
+for p in other absent skipped; do git -C "$S" submodule add -q "$root/n-$p.git" "$p"; done
+git -C "$S" commit -q -m "chore: papers"
+git -C "$S" push -q -u origin main 2>/dev/null
+git -C "$S" submodule deinit -q absent
+git init -q "$g/n/plain"
+git -C "$g/n/plain" submodule add -q "$root/n-plainsub.git" sub
+git -C "$g/n/plain" commit -q -m "chore: sub"
+
+export REPOS_NESTED='["n/super"]'
+json=$(REPOS_OWNERS='["n"]' REPOS_EXCLUDE='["n/super/skipped"]' repos --json)
+check "nested: checked-out submodules listed after their superproject" \
+  [ "$(jq -r '.repos | map(.id) | join(",")' <<<"$json")" = "n/plain,n/super,n/super/other,n/super/paper" ]
+check "nested: .git a directory or a file both count" [ -d "$S/paper/.git" ] && [ -f "$S/other/.git" ]
+check "nested: owner, name and parent" is n/super/paper '[.owner, .name, .parent] | join(",")' "n,super/paper,n/super"
+check "nested: a superproject has no parent" is n/super .parent null
+check "nested: on its branch with its upstream" is n/super/other '[.branch, .upstream] | join(",")' "main,origin/main"
+check "nested: an absorbed one's worktree is itself" is n/super/other '.worktrees[0] | [.main, .path] | map(tostring) | join(",")' "true,$S/other"
+json=$(REPOS_OWNERS='["n"]' REPOS_NESTED='[]' repos --json)
+check "nested: off, no submodule is listed" [ "$(jq -r '.repos | map(.id) | join(",")' <<<"$json")" = "n/plain,n/super" ]
+check "nested: path of a nested one" [ "$(repos path n/super/other)" = "$S/other" ]
+repos path n/super/absent >/dev/null 2>&1
+check "nested: one not checked out is not found (2)" [ $? -eq 2 ]
+repos push n/nothere >/dev/null 2>&1
+check "nested: a named repository that is missing is exit 2" [ $? -eq 2 ]
+
+commit "$S/paper" g "1" "paper: local"
+commit "$S/other" g "1" "other: local"
+commit "$root/seed-skipped" g "1" "skipped: remote"
+git -C "$root/seed-skipped" push -q origin main
+out=$(REPOS_EXCLUDE='["n/super/skipped"]' repos push n/super 2>&1)
+code=$?
+printf '%s\n' "$out" | sed 's/^/      /'
+check "nested: push of the superproject covers them, exit 0" [ "$code" -eq 0 ]
+check "nested: ...superproject" grep -qx "n/super: nothing to push" <<<"$out"
+check "nested: ...a clone in place" grep -qx "n/super/paper: main: pushed 1" <<<"$out"
+check "nested: ...an absorbed one" grep -qx "n/super/other: main: pushed 1" <<<"$out"
+check "nested: ...and the origin has it" [ "$(git --git-dir="$root/n-other.git" rev-parse main)" = "$(git -C "$S/other" rev-parse main)" ]
+check "nested: ...not the excluded one" not grep -q "skipped" <<<"$out"
+commit "$root/seed-paper" h "1" "paper: from another machine"
+git -C "$root/seed-paper" pull -q --no-rebase 2>/dev/null
+git -C "$root/seed-paper" push -q origin main
+out=$(REPOS_EXCLUDE='["n/super/skipped"]' repos pull n/super 2>&1)
+printf '%s\n' "$out" | sed 's/^/      /'
+check "nested: pull of the superproject covers them" grep -qx "n/super/paper: pulled 2" <<<"$out" &&
+  grep -qx "n/super/other: up to date" <<<"$out" && grep -qx "n/super: up to date" <<<"$out"
+json=$(REPOS_OWNERS='["n"]' repos --json)
+check "nested: an absorbed one's fetch time is read" [ "$(field n/super/other .fetched)" != null ]
+check "nested: an absorbed one has no linked worktree" is n/super/other '.worktrees | length' 1
+out=$(repos fetch n/super/paper 2>&1)
+check "nested: one named alone is only itself" [ "$out" = "n/super/paper: fetched" ]
+out=$(repos pull n/plain 2>&1)
+check "nested: a superproject not nested is only itself" [ "$out" = "n/plain: no remote" ]
+unset REPOS_NESTED
 
 repos nonsense >/dev/null 2>&1
 check "unknown command is usage (64)" [ $? -eq 64 ]
