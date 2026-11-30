@@ -69,6 +69,23 @@ in {
       '';
     };
 
+    nestedOwners = lib.mkOption {
+      type = lib.types.listOf (lib.types.strMatching "[^/]+");
+      default = [];
+      example = ["thecathe"];
+      description = ''
+        Owners whose every repository counts as named in `nested`: the
+        submodules checked out in any of their repositories are listed, fetched,
+        pulled and pushed with it, without naming each repository. For an owner
+        whose submodules are all their own work. **Limitation:** it goes by the
+        owner of the repository holding the submodule, not by where the
+        submodule points, so a submodule of someone else's repository inside
+        one of these is counted too (a push to it would be refused by its
+        remote, a pull would pull it). List that submodule's ID
+        (`<owner>/<name>/<path>`) in `exclude` to leave it out.
+      '';
+    };
+
     extra = lib.mkOption {
       type = lib.types.attrsOf (lib.types.strMatching "/.+");
       default = {};
@@ -91,7 +108,7 @@ in {
       type = lib.types.package;
       default = import ./package.nix {
         inherit pkgs;
-        inherit (cfg) root exclude owners nested extra;
+        inherit (cfg) root exclude owners nested nestedOwners extra;
         integration = cfg.integrationBranch;
       };
       defaultText = lib.literalMD "the `repos` CLI built from the options above";

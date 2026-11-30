@@ -583,6 +583,28 @@ check "extra: from the config file" [ "$(ids)" = "x/dup,x/home" ] && is x/home .
 json=$(REPOS_OWNERS='["x"]' repos --json)
 check "extra: unset, the one under the root is listed again" is x/dup .path "$g/x/dup" && not listed x/home
 
+# nestedOwners (REPOS_NESTED_OWNERS): every repository of the named owners counts
+# as nested, without naming each. With nothing in `nested`, n/plain's submodule
+# (which is not listed when only n/super is nested) is listed along with n/super's;
+# another owner's (x/home, an extra, with a submodule) is not.
+xtra="{\"x/home\":\"$xh\"}"
+json=$(REPOS_EXTRA=$xtra REPOS_OWNERS='["n","x"]' REPOS_NESTED='[]' REPOS_NESTED_OWNERS='["n"]' REPOS_EXCLUDE='["n/super/skipped"]' repos --json)
+check "nestedOwners: every repository of the owner brings its submodules" \
+  [ "$(ids)" = "n/plain,n/plain/sub,n/super,n/super/other,n/super/paper,x/dup,x/home" ]
+check "nestedOwners: another owner's submodule is not listed" not listed x/home/sub
+check "nestedOwners: parent" is n/plain/sub .parent n/plain
+json=$(REPOS_EXTRA=$xtra REPOS_OWNERS='["n","x"]' REPOS_NESTED='[]' REPOS_NESTED_OWNERS='[]' REPOS_EXCLUDE='["n/super/skipped"]' repos --json)
+check "nestedOwners: off, no submodule is listed" [ "$(ids)" = "n/plain,n/super,x/dup,x/home" ]
+json=$(REPOS_EXTRA=$xtra REPOS_OWNERS='["n","x"]' REPOS_NESTED='["x/home"]' REPOS_NESTED_OWNERS='["n"]' REPOS_EXCLUDE='["n/super/skipped"]' repos --json)
+check "nestedOwners: together with nested, both apply" listed x/home/sub && listed n/plain/sub
+json=$(REPOS_OWNERS='["n"]' REPOS_NESTED_OWNERS='["n"]' REPOS_EXCLUDE='["n/super/skipped","n/plain/sub"]' repos --json)
+check "nestedOwners: exclude still names a submodule" not listed n/plain/sub && listed n/super/paper
+out=$(REPOS_NESTED_OWNERS='["n"]' repos fetch n/plain)
+check "nestedOwners: a named fetch covers the submodule" grep -qx "n/plain/sub: fetched" <<<"$out"
+printf '{"root":"%s","owners":["n"],"nestedOwners":["n"]}\n' "$g" >"$root/nested-owners-config.json"
+json=$(REPOS_NESTED='[]' REPOS_EXCLUDE='["n/super/skipped"]' REPOS_CONFIG=$root/nested-owners-config.json repos --json)
+check "nestedOwners: from the config file" listed n/plain/sub
+
 repos nonsense >/dev/null 2>&1
 check "unknown command is usage (64)" [ $? -eq 64 ]
 

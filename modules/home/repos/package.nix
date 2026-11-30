@@ -9,6 +9,7 @@
   exclude ? [],
   owners ? [],
   nested ? [],
+  nestedOwners ? [],
   extra ? {},
 }:
 pkgs.writeShellApplication {
@@ -16,7 +17,7 @@ pkgs.writeShellApplication {
   runtimeInputs = with pkgs; [git jq coreutils gawk gnugrep util-linux];
   # The default; REPOS_CONFIG in the environment names another file.
   runtimeEnv.REPOS_DEFAULT_CONFIG = pkgs.writeText "repos-config.json" (builtins.toJSON {
-    inherit root integration exclude owners nested extra;
+    inherit root integration exclude owners nested nestedOwners extra;
   });
   text = builtins.readFile ./repos.sh;
 }

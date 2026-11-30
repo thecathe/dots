@@ -33,6 +33,10 @@
 # (`--recurse-submodules=check`), so a superproject commit never reaches its
 # remote before the submodule commits it pins have reached theirs. A submodule's `.git` may be a file (git's
 # absorbed layout) or a directory.
+# `nestedOwners` is the same for every repository of the named owners, without
+# naming each: for someone whose submodules are all their own work. It goes by
+# the owner of the superproject's ID, not by where each submodule points, so a
+# submodule of someone else's repository inside one of those is counted too.
 #
 # Per repository: the branch (or the detached commit), the integration branch
 # (REPOS_INTEGRATION, a JSON map of ID to branch; else main, else master, else
@@ -62,10 +66,10 @@
 # `exclude` can name a nested repository too.
 #
 # Configuration: REPOS_CONFIG names a JSON file {root, integration, exclude,
-# owners, nested, extra} (written by package.nix from the dots.repos options);
-# REPOS_ROOT, REPOS_INTEGRATION and REPOS_EXTRA (JSON maps), REPOS_EXCLUDE,
-# REPOS_OWNERS and REPOS_NESTED (JSON lists) override its fields. Without either,
-# the root is ~/Documents/git.
+# owners, nested, nestedOwners, extra} (written by package.nix from the
+# dots.repos options); REPOS_ROOT, REPOS_INTEGRATION and REPOS_EXTRA (JSON
+# maps), REPOS_EXCLUDE, REPOS_OWNERS, REPOS_NESTED and REPOS_NESTED_OWNERS (JSON
+# lists) override its fields. Without either, the root is ~/Documents/git.
 #
 # Exit codes: 0 done, 2 a repository or branch was not found, 3 git refused
 # (unmerged branch, dirty worktree, failed fetch, a pull that could not
@@ -93,6 +97,7 @@ integration_map=${REPOS_INTEGRATION:-$(conf '.integration' '{}')}
 exclude=${REPOS_EXCLUDE:-$(conf '.exclude' '[]')}
 owners=${REPOS_OWNERS:-$(conf '.owners' '[]')}
 nested=${REPOS_NESTED:-$(conf '.nested' '[]')}
+nested_owners=${REPOS_NESTED_OWNERS:-$(conf '.nestedOwners' '[]')}
 # ID -> directory of the extra repositories, a trailing slash dropped.
 extra=$(jq -c 'map_values(rtrimstr("/"))' <<<"${REPOS_EXTRA:-$(conf '.extra' '{}')}")
 
@@ -196,18 +201,22 @@ repo_id() {
   printf '%s\n' "${1#"$root"/}"
 }
 
-# is_nested ID: whether ID is in `nested`.
+# is_nested ID: whether ID is in `nested`, or its owner in `nestedOwners`.
 is_nested() {
-  [ "$nested" != "[]" ] || return 1 # the usual case: no jq per repository
-  jq -n -e --arg id "$1" --argjson n "$nested" '$n | index($id) != null' >/dev/null
+  [ "$nested" != "[]" ] || [ "$nested_owners" != "[]" ] || return 1 # the usual case: no jq per repository
+  jq -n -e --arg id "$1" --argjson n "$nested" --argjson no "$nested_owners" \
+    '(($n | index($id)) != null) or (($no | index($id | split("/")[0])) != null)' >/dev/null
 }
 
-# with_nested DIR: DIR, then, when its ID is in `nested`, the directory of each
-# submodule checked out in it that is not excluded.
+# with_nested DIR: DIR, then, when it is nested (see is_nested), the directory
+# of each submodule checked out in it that is not excluded.
 with_nested() {
   local dir=$1 id
   id=$(repo_id "$dir")
   printf '%s\n' "$dir"
+  # No .gitmodules, no submodules: spares git a question per repository, which
+  # matters once a whole owner is nested.
+  [ -f "$dir/.gitmodules" ] || return 0
   is_nested "$id" || return 0
   local sub
   # $sm_path is set by `git submodule foreach` (relative to the superproject).
