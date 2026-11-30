@@ -13,6 +13,25 @@
 #                                        a checkout that is there stays
 #   group sync [-r] [DIR]                clone every selected member that is not here,
 #                                        in place, and put a detached one back on its branch
+#   group record [-r] [DIR]              write what this machine carries into the store
+#   group hosts [DIR]                    what each host in the store carries in this group
+#
+# The store (GROUP_STORE, `dots.group.store`) is a directory, in practice a
+# private repository of its own, that keeps each host's choice: one file per
+# host, hosts/<host>.conf, in git-config syntax,
+#
+#     [group "thecathe/latex"]
+#         carry = papers
+#
+# so that a new clone, or a reinstalled machine, gets its choice back, and the
+# other hosts' choices can be read. A group is named by the owner and name in
+# its origin's url (its path under $HOME without one). A host writes only its
+# own file, so two hosts never conflict: `select` and `deselect` change git's
+# state and this file together and commit the file alone (`repos push`
+# publishes it); `sync` makes git's state what the file says for every group it
+# has a section for (the file wins) and leaves the others as they are; `status`
+# says where the two differ; `record` writes git's state to the file. Without a
+# store, `group` works from git's state alone.
 #
 # NAME is a member's path in its group, or its name in .gitmodules; through a
 # group that is itself a member it is a path of paths (`papers/survey-beam`),
@@ -37,13 +56,22 @@ set -u
 export GIT_TERMINAL_PROMPT=0
 export GIT_SSH_COMMAND=${GIT_SSH_COMMAND:-"ssh -o BatchMode=yes"}
 
+# The store and this host's name; GROUP_DEFAULT_* are what the package was built
+# with, GROUP_* in the environment override them.
+store=${GROUP_STORE:-${GROUP_DEFAULT_STORE:-}}
+host=${GROUP_HOST:-${GROUP_DEFAULT_HOST:-}}
+[ -n "$host" ] || host=$(uname -n)
+
 usage() {
   cat >&2 <<'EOF'
 usage: group [-C DIR] [status] [-r] [--json]   the group's members, with -r theirs
        group [-C DIR] select NAME...           carry these members here
        group [-C DIR] deselect NAME...         do not carry them (nothing is deleted)
        group [-C DIR] sync [-r]                clone every selected member that is not here
+       group [-C DIR] record [-r]              write what this machine carries into the store
+       group [-C DIR] hosts                    what each host in the store carries in this group
 NAME is a member's path, or its name in .gitmodules; `papers/survey-beam` goes through the member `papers`.
+The store is GROUP_STORE (dots.group.store); this host is GROUP_HOST, else its hostname.
 EOF
   exit 64
 }
@@ -85,6 +113,134 @@ is_active() {
   git -C "$gd" config --get "submodule.$name.url" >/dev/null 2>&1
 }
 
+# --- the store: what each host carries, kept apart from git's own state ---------
+
+store_on() { [ -n "$store" ]; }
+store_path() { printf '%s/hosts/%s.conf\n' "$store" "$host"; }
+
+# group_key GROUPDIR: how the store names a group: the owner and name from its
+# origin's url, whatever the url's form (the last two parts), else its path under
+# $HOME.
+group_key() {
+  local url k
+  url=$(git -C "$1" config --get remote.origin.url 2>/dev/null)
+  if [ -n "$url" ]; then
+    k=$(sed -E 's#(\.git)?/*$##' <<<"$url" | awk -F'[/:]' 'NF >= 2 { print $(NF - 1) "/" $NF }')
+    if [ -n "$k" ]; then
+      printf '%s\n' "$k"
+      return
+    fi
+  fi
+  printf 'path:%s\n' "${1#"$HOME"/}"
+}
+
+# store_carry KEY: the names this host's file says it carries in that group, one
+# per line; nothing when there is no store, no file or no section.
+store_carry() {
+  [ -f "$(store_path)" ] || return 0
+  git config -f "$(store_path)" --get-all "group.$1.carry" 2>/dev/null
+}
+
+# store_set KEY NAME true|false: in this host's file, carry NAME in group KEY, or
+# stop; the section goes with its last name.
+store_set() {
+  local key=$1 name=$2 value=$3 f
+  f=$(store_path)
+  mkdir -p "$(dirname "$f")" || return 1
+  if [ "$value" = true ]; then
+    git config -f "$f" --fixed-value --get-all "group.$key.carry" "$name" >/dev/null 2>&1 ||
+      git config -f "$f" --add "group.$key.carry" "$name"
+  else
+    git config -f "$f" --fixed-value --unset-all "group.$key.carry" "$name" 2>/dev/null
+    [ -n "$(git config -f "$f" --get-all "group.$key.carry" 2>/dev/null)" ] ||
+      git config -f "$f" --remove-section "group.$key" 2>/dev/null
+  fi
+  return 0
+}
+
+# store_commit MESSAGE: commit this host's file, and only it, when the store is a
+# git repository and the file changed.
+store_commit() {
+  local rel=hosts/$host.conf
+  [ -e "$store/.git" ] || return 0
+  git -C "$store" add -- "$rel" 2>/dev/null
+  git -C "$store" diff --cached --quiet -- "$rel" && return 0
+  git -C "$store" commit -q -m "$1" -- "$rel"
+}
+
+# store_note_choice GROUPDIR NAME true|false: after select or deselect, record it.
+store_note_choice() {
+  store_on || return 0
+  local key verb=drop
+  key=$(group_key "$1")
+  [ "$3" = true ] && verb=carry
+  if ! store_set "$key" "$2" "$3"; then
+    echo "group: could not write $(store_path)" >&2
+    return 1
+  fi
+  if ! store_commit "$host: $verb $2 in $key"; then
+    echo "group: could not commit $(store_path)" >&2
+    return 1
+  fi
+}
+
+# store_apply GROUPDIR PREFIX: when this host's file has a section for the
+# group, make git's selection what it says: the members it lists are selected,
+# the others are not (the file wins). Says each change, and any name it lists
+# that is not a member.
+store_apply() {
+  store_on || return 0
+  local gd=$1 prefix=$2 key carry name path want cur
+  key=$(group_key "$gd")
+  carry=$(store_carry "$key")
+  [ -n "$carry" ] || return 0
+  while IFS=$'\t' read -r name path; do
+    [ -n "$name" ] || continue
+    want=false
+    grep -qxF -- "$name" <<<"$carry" && want=true
+    cur=false
+    is_active "$gd" "$name" "$path" && cur=true
+    if [ "$want" != "$cur" ]; then
+      git -C "$gd" config "submodule.$name.active" "$want"
+      if [ "$want" = true ]; then
+        echo "$prefix$path: selected (as the store says)"
+      else
+        echo "$prefix$path: not selected (as the store says)"
+      fi
+    fi
+  done < <(members "$gd")
+  while IFS= read -r name; do
+    members "$gd" | cut -f1 | grep -qxF -- "$name" || echo "$prefix$key: the store lists $name, which is not a member"
+  done <<<"$carry"
+}
+
+# group_store_json GROUPDIR: how the group's selection stands against this
+# host's file, as JSON ({key, recorded: names or null, selected, drift}), or null
+# when there is no store.
+group_store_json() {
+  store_on || {
+    echo null
+    return
+  }
+  local gd=$1 key carry sel name path has=false
+  key=$(group_key "$gd")
+  carry=$(store_carry "$key")
+  [ -n "$carry" ] && has=true
+  sel=$(
+    while IFS=$'\t' read -r name path; do
+      [ -n "$name" ] && is_active "$gd" "$name" "$path" && echo "$name"
+    done < <(members "$gd")
+  )
+  jq -n -c --arg key "$key" --arg carry "$carry" --arg sel "$sel" --argjson has "$has" '
+    def lines: split("\n") | map(select(. != ""));
+    ($carry | lines) as $c | ($sel | lines) as $s | {
+      key: $key,
+      recorded: (if $has then $c else null end),
+      selected: $s,
+      drift: { notRecorded: ($s - $c), notSelected: ($c - $s) }
+    }'
+}
+
 # resolve_dir DIR: the directory of the group to work on: DIR, or the
 # repository the shell is in.
 top=""
@@ -115,7 +271,7 @@ member_json() {
   else
     state="off"
   fi
-  local head="" detached=false dirty=0 ahead=null behind=null counts sub=null isgroup=false
+  local head="" detached=false dirty=0 ahead=null behind=null counts sub=null isgroup=false storej=null
   if [ "$here" = true ]; then
     head=$(git -C "$dir" symbolic-ref --short -q HEAD) || {
       detached=true
@@ -130,6 +286,7 @@ member_json() {
       isgroup=true
       if [ "$rec" = true ]; then
         sub=$(members_json "$dir" "$rec")
+        storej=$(group_store_json "$dir")
       fi
     fi
   fi
@@ -137,7 +294,7 @@ member_json() {
     --arg ignore "$ignore" --arg update "$update" --arg state "$state" --arg head "$head" \
     --argjson selected "$selected" --argjson here "$here" --argjson detached "$detached" \
     --argjson dirty "$dirty" --argjson ahead "$ahead" --argjson behind "$behind" \
-    --argjson isgroup "$isgroup" --argjson members "$sub" '{
+    --argjson isgroup "$isgroup" --argjson members "$sub" --argjson store "$storej" '{
       name: $name, path: $path,
       url: (if $url == "" then null else $url end),
       branch: (if $branch == "" then null else $branch end),
@@ -146,7 +303,7 @@ member_json() {
       head: (if $here then $head else null end),
       detached: $detached, dirty: $dirty,
       ahead: $ahead, behind: $behind,
-      group: $isgroup, members: $members
+      group: $isgroup, members: $members, store: $store
     }'
 }
 
@@ -174,19 +331,30 @@ status_cmd() {
   local tree head
   head=$(git -C "$top" symbolic-ref --short -q HEAD || git -C "$top" rev-parse --short HEAD)
   tree=$(jq -n -c --arg path "$top" --arg head "$head" --argjson members "$(members_json "$top" "$rec")" \
-    '{path: $path, head: $head, members: $members}')
+    --argjson store "$(group_store_json "$top")" --arg host "$host" --arg storepath "$store" \
+    '{path: $path, head: $head, host: $host, storePath: (if $storepath == "" then null else $storepath end), store: $store, members: $members}')
   if [ "$json" = true ]; then
     jq . <<<"$tree"
     return
   fi
   printf '%s  (%s)\n' "$top" "$head"
+  if store_on; then
+    printf 'store %s, host %s\n' "$store" "$host"
+    jq -r '
+      .store as $s | if (($s.drift.notRecorded | length) + ($s.drift.notSelected | length)) > 0 then
+        "differs from the store:" + (if ($s.drift.notRecorded | length) > 0 then " not recorded: " + ($s.drift.notRecorded | join(", ")) + ";" else "" end)
+        + (if ($s.drift.notSelected | length) > 0 then " recorded, not selected: " + ($s.drift.notSelected | join(", ")) + ";" else "" end)
+      else empty end' <<<"$tree"
+  fi
   # One row per member, indented by depth; the groups among them say so, and
   # `-r` is what opens them.
   jq -r '
+    def drifted: .store != null and (((.store.drift.notRecorded | length) + (.store.drift.notSelected | length)) > 0);
     def notes: [
       (if .kept then empty else "not kept as a clone here (needs ignore = all, update = none)" end),
       (if .detached then "detached" else empty end),
-      (if .group and .members == null then "a group (-r to open)" else empty end)
+      (if .group and .members == null then "a group (-r to open)" else empty end),
+      (if drifted then "differs from the store" else empty end)
     ] | join("; ");
     def rows($d):
       .members[]? | (
@@ -240,6 +408,7 @@ choose_cmd() { # choose_cmd true|false NAME...
       continue
     fi
     git -C "$fm_dir" config "submodule.$fm_name.active" "$value"
+    store_note_choice "$fm_dir" "$fm_name" "$value" || rc=1
     if [ "$value" = true ]; then
       if present "$fm_dir/$fm_path"; then
         echo "$arg: selected (already here)"
@@ -260,6 +429,7 @@ choose_cmd() { # choose_cmd true|false NAME...
 # that needed something. Returns 1 if any was refused or failed.
 sync_group() {
   local gd=$1 rec=$2 prefix=$3 rc=0 name path dir url branch
+  store_apply "$gd" "$prefix"
   while IFS=$'\t' read -r name path; do
     [ -n "$name" ] || continue
     dir=$gd/$path
@@ -332,6 +502,64 @@ sync_cmd() {
   sync_group "$top" "$rec" ""
 }
 
+# record_group GROUPDIR RECURSIVE: write what is selected in the group (and with
+# RECURSIVE in the groups under it that are here) to this host's file, replacing
+# its section; a group with nothing selected has none. Says each name.
+record_group() {
+  local gd=$1 rec=$2 key name path f
+  f=$(store_path)
+  key=$(group_key "$gd")
+  git config -f "$f" --remove-section "group.$key" 2>/dev/null
+  while IFS=$'\t' read -r name path; do
+    [ -n "$name" ] || continue
+    if is_active "$gd" "$name" "$path"; then
+      git config -f "$f" --add "group.$key.carry" "$name"
+      echo "$key: carries $name"
+    fi
+  done < <(members "$gd")
+  if [ "$rec" = true ]; then
+    while IFS=$'\t' read -r name path; do
+      [ -n "$name" ] || continue
+      if present "$gd/$path" && is_group "$gd/$path"; then record_group "$gd/$path" "$rec"; fi
+    done < <(members "$gd")
+  fi
+}
+
+record_cmd() {
+  local rec=false dir=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      -r | --recursive) rec=true ;;
+      -*) usage ;;
+      *) [ -z "$dir" ] || usage; dir=$1 ;;
+    esac
+    shift
+  done
+  store_on || die 1 "no store: set GROUP_STORE (dots.group.store)"
+  resolve_top "${dir:-$start}"
+  mkdir -p "$(dirname "$(store_path)")" || die 1 "cannot make $(dirname "$(store_path)")"
+  record_group "$top" "$rec"
+  store_commit "$host: record $(group_key "$top")$([ "$rec" = true ] && echo " and the groups under it")" ||
+    die 1 "could not commit $(store_path)"
+}
+
+hosts_cmd() {
+  store_on || die 1 "no store: set GROUP_STORE (dots.group.store)"
+  resolve_top "${1:-$start}"
+  local key f h names files=("$store"/hosts/*.conf)
+  key=$(group_key "$top")
+  printf '%s\n' "$key"
+  [ -f "${files[0]}" ] || {
+    echo "  no host has recorded anything in $store"
+    return 0
+  }
+  for f in "${files[@]}"; do
+    h=$(basename "$f" .conf)
+    names=$(git config -f "$f" --get-all "group.$key.carry" 2>/dev/null | paste -sd' ' -)
+    printf '  %s\t%s\n' "$h" "${names:--}"
+  done | column -t -s $'\t'
+}
+
 start=.
 if [ "${1:-}" = -C ]; then
   [ $# -ge 2 ] || usage
@@ -359,6 +587,14 @@ case $cmd in
   sync)
     shift
     sync_cmd "$@"
+    ;;
+  record)
+    shift
+    record_cmd "$@"
+    ;;
+  hosts)
+    shift
+    hosts_cmd "$@"
     ;;
   -h | --help | help) usage ;;
   *) usage ;;

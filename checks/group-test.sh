@@ -41,6 +41,8 @@ check() {
 not() { ! "$@"; }
 # has LINE: whether the last output ($out) has exactly that line
 has() { grep -qx -- "$1" <<<"$out"; }
+# hasre REGEX: whether a line of the last output matches
+hasre() { grep -qE -- "$1" <<<"$out"; }
 # jqf EXPR: a value of the last status ($json)
 jqf() { jq -r "$1" <<<"$json"; }
 commit() { # commit DIR FILE CONTENT MESSAGE
@@ -225,6 +227,113 @@ fresh u
   echo "$fails" >"$root/u.fails"
 )
 fails=$(cat "$root/u.fails")
+
+# --- the store: what each host carries, in a repository of its own. A group is
+# named there by the owner and name in its origin's url: the last two parts, so
+# `<root's name>/r-grp` here, and `<root's name>/r-a` for a.
+store=$root/store
+git init -q "$store"
+git -C "$store" commit -q --allow-empty -m "start"
+key=$(basename "$root")/r-grp
+akey=$(basename "$root")/r-a
+carried() { git config -f "$store/hosts/$1.conf" --get-all "group.$2.carry" 2>/dev/null | paste -sd, -; }
+subject() { git -C "$store" log -1 --format=%s; }
+export GROUP_STORE=$store GROUP_HOST=alpha
+
+fresh s1
+out=$(group -C "$root/s1" select b)
+check "store: select writes this host's file" [ "$(carried alpha "$key")" = b ] '&&' has "b: selected; group sync clones it"
+check "store: ...and commits it, alone" [ "$(subject)" = "alpha: carry b in $key" ] '&&' [ -z "$(git -C "$store" status --porcelain)" ]
+group -C "$root/s1" select a >/dev/null
+check "store: a second name is a second line and a second commit" [ "$(carried alpha "$key")" = "b,a" ] '&&' \
+  [ "$(git -C "$store" rev-list --count HEAD)" = 3 ]
+group -C "$root/s1" deselect b >/dev/null
+check "store: deselect takes the name out and commits" [ "$(carried alpha "$key")" = a ] '&&' [ "$(subject)" = "alpha: drop b in $key" ]
+group -C "$root/s1" deselect a >/dev/null
+check "store: the last name takes the section with it" [ -z "$(carried alpha "$key")" ] '&&' not grep -q "^\[group" "$store/hosts/alpha.conf"
+group -C "$root/s1" select a >/dev/null
+# Something else staged in the store is not swept into the commit.
+echo x >"$store/other.txt"
+git -C "$store" add other.txt
+group -C "$root/s1" select b >/dev/null
+check "store: the commit holds this host's file only" [ "$(git -C "$store" show --name-only --format= HEAD)" = hosts/alpha.conf ] '&&' \
+  [ "$(git -C "$store" diff --cached --name-only)" = other.txt ]
+group -C "$root/s1" deselect b >/dev/null
+git -C "$store" rm -q -f other.txt
+git -C "$store" commit -q -m "drop the stray file"
+
+# Another host has a file of its own, and writing it leaves the first alone.
+fresh s3
+alpha_sum=$(md5sum <"$store/hosts/alpha.conf")
+GROUP_HOST=beta group -C "$root/s3" select c >/dev/null
+check "store: another host writes only its own file" [ "$(carried beta "$key")" = c ] '&&' \
+  [ "$(md5sum <"$store/hosts/alpha.conf")" = "$alpha_sum" ] '&&' [ "$(subject)" = "beta: carry c in $key" ]
+
+# A new clone on alpha gets alpha's choice back.
+fresh s2
+json=$(group -C "$root/s2" --json)
+check "store: a new clone is told what the file lists and it has not selected" \
+  [ "$(jqf '.store.recorded | join(",")')" = a ] '&&' [ "$(jqf '.store.drift.notSelected | join(",")')" = a ] '&&' \
+  [ "$(jqf '.host')" = alpha ] '&&' [ "$(jqf '.storePath')" = "$store" ]
+out=$(group -C "$root/s2")
+check "store: the table says so" hasre "^store $store, host alpha$" '&&' hasre "^differs from the store: recorded, not selected: a;"
+out=$(group -C "$root/s2" sync)
+check "store sync: selects what the file says, and clones it" has "a: selected (as the store says)" '&&' has "a: cloned on main" '&&' \
+  [ -d "$root/s2/a/.git" ] '&&' [ ! -e "$root/s2/b/.git" ] '&&' [ ! -e "$root/s2/c/.git" ]
+json=$(group -C "$root/s2" --json)
+check "store sync: afterwards nothing differs" [ "$(jqf '.store.drift | (.notRecorded + .notSelected) | length')" = 0 ]
+
+# The file wins at sync; record adopts git's state instead.
+git -C "$root/s2" config submodule.c.active true
+json=$(group -C "$root/s2" --json)
+check "store: a selection made by hand shows as not recorded" [ "$(jqf '.store.drift.notRecorded | join(",")')" = c ]
+out=$(group -C "$root/s2" sync)
+check "store sync: the file wins" has "c: not selected (as the store says)" '&&' [ "$(git -C "$root/s2" config submodule.c.active)" = false ]
+git -C "$root/s2" config submodule.c.active true
+out=$(group -C "$root/s2" record)
+check "record: writes what is selected, and commits" has "$key: carries a" '&&' has "$key: carries c" '&&' \
+  [ "$(carried alpha "$key" | tr , '\n' | sort | paste -sd, -)" = "a,c" ] '&&' [ "$(subject)" = "alpha: record $key" ]
+
+# What each host carries.
+out=$(group -C "$root/s2" hosts)
+check "hosts: what each host carries in this group" hasre "^  alpha +a c$" '&&' hasre "^  beta +c$"
+
+# A name in the file that is not a member is named.
+git config -f "$store/hosts/alpha.conf" --add "group.$key.carry" ghost
+out=$(group -C "$root/s2" sync)
+check "store sync: a name that is not a member is named" has "$key: the store lists ghost, which is not a member"
+git -C "$store" checkout -q -- hosts/alpha.conf
+
+# Through a group inside a group: select records in the inner group's own section,
+# and a new clone gets the whole tree back with sync -r.
+group -C "$root/s2" select a/x >/dev/null
+check "store: a member of an inner group goes under that group" [ "$(carried alpha "$akey")" = x ] '&&' [ "$(carried alpha "$key" | tr , '\n' | sort | paste -sd, -)" = "a,c" ]
+fresh s4
+out=$(group -C "$root/s4" sync -r)
+check "store sync -r: a new clone gets the tree back" has "a: selected (as the store says)" '&&' has "a/x: selected (as the store says)" '&&' \
+  [ -d "$root/s4/a/.git" ] '&&' [ -d "$root/s4/a/x/.git" ]
+out=$(group -C "$root/s4" record -r)
+check "record -r: the groups under it too" has "$akey: carries x" '&&' has "$key: carries a"
+
+# A host with no file is left as git has it.
+fresh s5
+git -C "$root/s5" config submodule.b.active true
+out=$(GROUP_HOST=gamma group -C "$root/s5" sync)
+check "store: a host with nothing recorded is left as git has it" has "b: cloned on main" '&&' [ -d "$root/s5/b/.git" ]
+
+# A store that is not a git repository is only written to; none is an error where one is needed.
+mkdir -p "$root/plainstore"
+fresh s6
+out=$(GROUP_STORE=$root/plainstore group -C "$root/s6" select b 2>&1)
+check "store: a plain directory is written, with no commit and no error" [ $? -eq 0 ] '&&' [ -f "$root/plainstore/hosts/alpha.conf" ]
+unset GROUP_STORE
+group -C "$root/s6" record >/dev/null 2>&1
+check "record without a store is exit 1" [ $? -eq 1 ]
+group -C "$root/s6" hosts >/dev/null 2>&1
+check "hosts without a store is exit 1" [ $? -eq 1 ]
+out=$(GROUP_STORE=$root/plainstore/empty group -C "$root/s6" hosts)
+check "hosts with nothing recorded says so" hasre "no host has recorded anything"
+unset GROUP_HOST
 
 # --- errors and usage.
 cd "$root" || exit 1
