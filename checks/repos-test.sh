@@ -621,6 +621,83 @@ printf '{"root":"%s","owners":["n"],"nestedOwners":["n"]}\n' "$g" >"$root/nested
 json=$(REPOS_NESTED='[]' REPOS_EXCLUDE='["n/super/skipped"]' REPOS_CONFIG=$root/nested-owners-config.json repos --json)
 check "nestedOwners: from the config file" listed n/plain/sub
 
+# Submodules of submodules: d/top holds mid (cloned in place), which holds leaf
+# (a plain path) and vendor/lib (a path with a slash), both added by git (their
+# .git a file). Each level is a repository of its own, and each repository
+# comes after everything under it when pushing.
+for p in leaf lib mid top; do git init -q --bare "$root/d-$p.git"; done
+for p in leaf lib; do
+  git clone -q "$root/d-$p.git" "$root/seed-d-$p" 2>/dev/null
+  commit "$root/seed-d-$p" f "1" "one"
+  git -C "$root/seed-d-$p" push -q origin main
+done
+git clone -q "$root/d-mid.git" "$root/seed-d-mid" 2>/dev/null
+commit "$root/seed-d-mid" f "1" "one"
+git -C "$root/seed-d-mid" submodule add -q "$root/d-leaf.git" leaf
+git -C "$root/seed-d-mid" submodule add -q "$root/d-lib.git" vendor/lib
+git -C "$root/seed-d-mid" commit -q -m "subs"
+git -C "$root/seed-d-mid" push -q origin main
+mkdir -p "$g/d"
+git clone -q "$root/d-top.git" "$g/d/top" 2>/dev/null
+D=$g/d/top
+git clone -q "$root/d-mid.git" "$D/mid"
+git -C "$D/mid" submodule update --init -q
+git -C "$D/mid/leaf" switch -q main
+git -C "$D" submodule add -q "$root/d-mid.git" mid
+git -C "$D" commit -q -m "chore: mid"
+git -C "$D" push -q -u origin main 2>/dev/null
+deep() { REPOS_OWNERS='["d"]' REPOS_NESTED='["d/top"]' "$@"; }
+json=$(deep repos --json)
+check "deep: every level is listed, each after its parent" \
+  [ "$(ids)" = "d/top,d/top/mid,d/top/mid/leaf,d/top/mid/vendor/lib" ]
+check "deep: parent is the repository holding it" is d/top/mid/leaf .parent d/top/mid '&&' \
+  is d/top/mid/vendor/lib .parent d/top/mid '&&' is d/top/mid .parent d/top '&&' is d/top .parent null
+check "deep: owner and name" is d/top/mid/vendor/lib '[.owner, .name] | join(",")' "d,top/mid/vendor/lib"
+check "deep: path of the deepest" [ "$(repos path d/top/mid/vendor/lib)" = "$D/mid/vendor/lib" ]
+json=$(REPOS_OWNERS='["d"]' REPOS_NESTED='["d/top"]' REPOS_EXCLUDE='["d/top/mid"]' repos --json)
+check "deep: excluding a submodule leaves out what is under it" [ "$(ids)" = "d/top" ]
+json=$(REPOS_OWNERS='["d"]' REPOS_NESTED='[]' repos --json)
+check "deep: not nested, none of it" [ "$(ids)" = "d/top" ]
+json=$(REPOS_OWNERS='["d"]' REPOS_NESTED='[]' REPOS_NESTED_OWNERS='["d"]' repos --json)
+check "deep: nestedOwners reaches every level" [ "$(ids)" = "d/top,d/top/mid,d/top/mid/leaf,d/top/mid/vendor/lib" ]
+out=$(deep repos fetch d/top)
+check "deep: a named fetch covers every level" has "d/top/mid/leaf: fetched" '&&' \
+  has "d/top/mid/vendor/lib: fetched"
+# A new leaf commit, pinned by mid, pinned by top: all three go up, leaf first.
+commit "$D/mid/leaf" k "1" "leaf: new"
+git -C "$D/mid" add leaf
+git -C "$D/mid" commit -q -m "chore: pin leaf"
+git -C "$D" add mid
+git -C "$D" commit -q -m "chore: pin mid"
+out=$(deep repos push d/top 2>&1)
+code=$?
+printf '%s\n' "$out" | sed 's/^/      /'
+line() { grep -n "^$1: " <<<"$out" | head -n 1 | cut -d: -f1; }
+check "deep: push, exit 0, each level pushed" [ "$code" -eq 0 ] '&&' has "d/top/mid/leaf: main: pushed 1" '&&' \
+  has "d/top/mid: main: pushed 1" '&&' has "d/top: main: pushed 1"
+check "deep: ...leaf before mid before top" \
+  [ "$(line d/top/mid/leaf)" -lt "$(line d/top/mid)" ] '&&' [ "$(line d/top/mid)" -lt "$(line d/top)" ]
+# leaf's own push is refused (its remote conflicts): mid pins it, top pins mid, so
+# neither may go up, and the remote of top is unchanged.
+git -C "$root/seed-d-leaf" pull -q --no-rebase 2>/dev/null
+commit "$root/seed-d-leaf" f "remote" "leaf: remote"
+git -C "$root/seed-d-leaf" push -q origin main
+commit "$D/mid/leaf" f "local" "leaf: local"
+git -C "$D/mid" add leaf
+git -C "$D/mid" commit -q -m "chore: pin leaf again"
+git -C "$D" add mid
+git -C "$D" commit -q -m "chore: pin mid again"
+top_before=$(git --git-dir="$root/d-top.git" rev-parse main)
+mid_before=$(git --git-dir="$root/d-mid.git" rev-parse main)
+out=$(deep repos push d/top 2>&1)
+code=$?
+printf '%s\n' "$out" | sed 's/^/      /'
+check "deep: the deepest refusal holds back every level above it" [ "$code" -eq 3 ] '&&' \
+  has "d/top/mid/leaf: main: not pushed: diverged from origin/main, and merging it conflicts in 1 file(s)" '&&' \
+  has "d/top/mid: main: not pushed: it pins commits of leaf that are on no remote (push those first)" '&&' \
+  has "d/top: main: not pushed: it pins commits of mid that are on no remote (push those first)"
+check "deep: ...and neither remote changed" [ "$(git --git-dir="$root/d-top.git" rev-parse main)" = "$top_before" ] '&&' \
+  [ "$(git --git-dir="$root/d-mid.git" rev-parse main)" = "$mid_before" ]
 
 repos nonsense >/dev/null 2>&1
 check "unknown command is usage (64)" [ $? -eq 64 ]
