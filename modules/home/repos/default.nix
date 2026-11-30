@@ -69,11 +69,29 @@ in {
       '';
     };
 
+    extra = lib.mkOption {
+      type = lib.types.attrsOf (lib.types.strMatching "/.+");
+      default = {};
+      example = lib.literalExpression ''{"thecathe/workspaces" = "''${config.home.homeDirectory}/workspaces";}'';
+      description = ''
+        Repositories that do not live at `<root>/<owner>/<name>`, each declared
+        as the ID it is to have (`<owner>/<name>`) and its absolute directory.
+        The ID is what everything else reads: the owner filter and the menu's
+        grouping take its owner, `exclude`, `integrationBranch` and `nested`
+        name it, and `repos path ID` finds it. A listed one is an ordinary
+        repository (fetched, pulled and pushed with the rest, its submodules
+        counted when it is in `nested`). A directory that is not a repository
+        on a machine is skipped there, so one declaration serves every host; an
+        entry replaces a repository of the same ID under `root`. Give it the
+        owner it has on its remote, so that the `owners` filter keeps it.
+      '';
+    };
+
     package = lib.mkOption {
       type = lib.types.package;
       default = import ./package.nix {
         inherit pkgs;
-        inherit (cfg) root exclude owners nested;
+        inherit (cfg) root exclude owners nested extra;
         integration = cfg.integrationBranch;
       };
       defaultText = lib.literalMD "the `repos` CLI built from the options above";
@@ -94,6 +112,14 @@ in {
   };
 
   config = lib.mkIf cfg.enable {
+    assertions = let
+      malformed = lib.filter (id: builtins.match "[^/]+/[^/]+" id == null) (lib.attrNames cfg.extra);
+    in [
+      {
+        assertion = malformed == [];
+        message = "dots.repos.extra: every name must be `<owner>/<name>`; not so: ${lib.concatStringsSep ", " malformed}";
+      }
+    ];
     home.packages = [cfg.package];
   };
 }

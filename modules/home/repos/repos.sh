@@ -44,17 +44,28 @@
 # `fetch`, `pull`, `push` and the push and pull of a branch, which never prompt: a
 # repository that needs credentials the environment lacks is reported as failed.
 #
-# Which repositories are listed: every one under the root, minus those named in
-# `exclude` (IDs) and, when `owners` is not empty, those of any other owner. The
+# Extra repositories: a repository that does not live at `<root>/<owner>/<name>`
+# (a checkout directly under $HOME, say) is declared in `extra`, a map of the ID
+# it is to have (`<owner>/<name>`, which is also what the owner filter and the
+# menu's grouping read) to its directory. It is then an ordinary repository:
+# listed, fetched, pulled, pushed, excluded and given an integration branch by
+# that ID, and `nested` can name it. Its submodules, when nested, are
+# `<owner>/<name>/<path>` as ever. An extra whose directory is not a repository
+# on this machine is skipped, so one list can serve every host; an extra
+# replaces a repository of the same ID under the root.
+#
+# Which repositories are listed: every one under the root, plus the extra ones,
+# minus those named in `exclude` (IDs) and, when `owners` is not empty, those of
+# any other owner. The
 # same set is what a bare `fetch`, `pull` or `push` covers. A repository named explicitly to a
 # subcommand (`path`, `branch-delete`, ...) is found whatever the filters say.
 # `exclude` can name a nested repository too.
 #
 # Configuration: REPOS_CONFIG names a JSON file {root, integration, exclude,
-# owners, nested} (written by package.nix from the dots.repos options);
-# REPOS_ROOT, REPOS_INTEGRATION (the JSON map), REPOS_EXCLUDE, REPOS_OWNERS and
-# REPOS_NESTED (JSON lists) override its fields. Without either, the root is
-# ~/Documents/git.
+# owners, nested, extra} (written by package.nix from the dots.repos options);
+# REPOS_ROOT, REPOS_INTEGRATION and REPOS_EXTRA (JSON maps), REPOS_EXCLUDE,
+# REPOS_OWNERS and REPOS_NESTED (JSON lists) override its fields. Without either,
+# the root is ~/Documents/git.
 #
 # Exit codes: 0 done, 2 a repository or branch was not found, 3 git refused
 # (unmerged branch, dirty worktree, failed fetch, a pull that could not
@@ -82,6 +93,8 @@ integration_map=${REPOS_INTEGRATION:-$(conf '.integration' '{}')}
 exclude=${REPOS_EXCLUDE:-$(conf '.exclude' '[]')}
 owners=${REPOS_OWNERS:-$(conf '.owners' '[]')}
 nested=${REPOS_NESTED:-$(conf '.nested' '[]')}
+# ID -> directory of the extra repositories, a trailing slash dropped.
+extra=$(jq -c 'map_values(rtrimstr("/"))' <<<"${REPOS_EXTRA:-$(conf '.extra' '{}')}")
 
 usage() {
   cat >&2 <<'EOF'
@@ -98,7 +111,8 @@ usage: repos                        one line per repository
        repos branch-pull ID NAME    fast-forward the checked-out branch from its upstream
        repos branch-switch ID NAME  check a branch out, only with a clean tree
        repos path ID                print the repository's directory
-ID is <owner>/<name> under the root (REPOS_ROOT, default ~/Documents/git).
+ID is <owner>/<name> under the root (REPOS_ROOT, default ~/Documents/git), or one
+declared in `extra` for a repository elsewhere.
 EOF
   exit 64
 }
@@ -134,7 +148,8 @@ repo_dir() {
       exit 2
       ;;
   esac
-  local dir=$root/$id found
+  local dir found
+  dir=$(id_dir "$id")
   case $id in
     */*/*) [ -e "$dir/.git" ] && found=1 ;; # a nested one: .git may be a file
     *) [ -d "$dir/.git" ] && found=1 ;;
@@ -146,6 +161,41 @@ repo_dir() {
   printf '%s\n' "$dir"
 }
 
+# id_dir ID: the directory ID names, whether or not it exists: the declared one
+# for an `extra` ID (or a submodule inside one), else under the root.
+id_dir() {
+  local d
+  if [ "$extra" != "{}" ]; then
+    d=$(jq -r -n --arg id "$1" --argjson x "$extra" '
+      [$x | to_entries[] | select(. as $e | $id == $e.key or ($id | startswith($e.key + "/")))]
+      | sort_by(.key | length) | last
+      | if . == null then empty else . as $e | $e.value + ($id | ltrimstr($e.key)) end')
+    if [ -n "$d" ]; then
+      printf '%s\n' "$d"
+      return
+    fi
+  fi
+  printf '%s\n' "$root/$1"
+}
+
+# repo_id DIR: the ID of a repository directory: the declared one when it is an
+# `extra` (or a submodule inside one), else its path under the root. The inverse
+# of id_dir.
+repo_id() {
+  local id
+  if [ "$extra" != "{}" ]; then
+    id=$(jq -r -n --arg d "$1" --argjson x "$extra" '
+      [$x | to_entries[] | select(. as $e | $d == $e.value or ($d | startswith($e.value + "/")))]
+      | sort_by(.value | length) | last
+      | if . == null then empty else . as $e | $e.key + ($d | ltrimstr($e.value)) end')
+    if [ -n "$id" ]; then
+      printf '%s\n' "$id"
+      return
+    fi
+  fi
+  printf '%s\n' "${1#"$root"/}"
+}
+
 # is_nested ID: whether ID is in `nested`.
 is_nested() {
   [ "$nested" != "[]" ] || return 1 # the usual case: no jq per repository
@@ -155,8 +205,8 @@ is_nested() {
 # with_nested DIR: DIR, then, when its ID is in `nested`, the directory of each
 # submodule checked out in it that is not excluded.
 with_nested() {
-  local dir=$1
-  local id=${dir#"$root"/}
+  local dir=$1 id
+  id=$(repo_id "$dir")
   printf '%s\n' "$dir"
   is_nested "$id" || return 0
   local sub
@@ -204,27 +254,39 @@ children_first() {
   dirs=("${ordered[@]}")
 }
 
-# Every listed repository directory under the root, sorted: not excluded, and of
-# an owner in `owners` when that list is not empty.
+# Every listed repository directory: those under the root, then the extra ones
+# that exist here. Not excluded, and of an owner in `owners` when that list is
+# not empty. An extra replaces a repository of the same ID under the root.
 repo_dirs() {
   local gitdir
   for gitdir in "$root"/*/*/.git; do
     [ -d "$gitdir" ] || continue # a .git file is a linked worktree: listed by its repository
     local dir=${gitdir%/.git}
     local id=${dir#"$root"/}
-    # One jq for both lists, so the cost per repository stays what it was.
-    if ! jq -n -e --arg id "$id" --arg owner "${id%%/*}" --argjson ex "$exclude" --argjson ow "$owners" \
-      '($ex | index($id)) == null and ($ow | length == 0 or index($owner) != null)' >/dev/null; then
+    # One jq for the lists, so the cost per repository stays what it was.
+    if ! jq -n -e --arg id "$id" --arg owner "${id%%/*}" --argjson ex "$exclude" --argjson ow "$owners" --argjson xt "$extra" \
+      '($ex | index($id)) == null and ($ow | length == 0 or index($owner) != null) and ($xt | has($id) | not)' >/dev/null; then
       continue
     fi
     with_nested "$dir"
   done
+  [ "$extra" != "{}" ] || return 0
+  local xid xdir
+  while IFS=$'\t' read -r xid xdir; do
+    [ -d "$xdir/.git" ] || continue # not cloned on this host
+    if ! jq -n -e --arg id "$xid" --arg owner "${xid%%/*}" --argjson ex "$exclude" --argjson ow "$owners" \
+      '($ex | index($id)) == null and ($ow | length == 0 or index($owner) != null)' >/dev/null; then
+      continue
+    fi
+    with_nested "$xdir"
+  done < <(jq -r 'to_entries[] | [.key, .value] | @tsv' <<<"$extra")
 }
 
 # describe DIR: one JSON object on stdout.
 describe() {
   local dir=$1
-  local id=${dir#"$root"/}
+  local id
+  id=$(repo_id "$dir")
   g() { git -C "$dir" --no-optional-locks "$@"; }
 
   local branch detached=false
@@ -406,7 +468,7 @@ case $cmd in
     failed=0
     chosen_dirs "$@"
     for dir in "${dirs[@]}"; do
-      id=${dir#"$root"/}
+      id=$(repo_id "$dir")
       if [ -z "$(git -C "$dir" remote)" ]; then
         echo "$id: no remote"
         continue
@@ -430,7 +492,7 @@ case $cmd in
     refused=0
     chosen_dirs "$@"
     for dir in "${dirs[@]}"; do
-      id=${dir#"$root"/}
+      id=$(repo_id "$dir")
       if [ -z "$(git -C "$dir" remote)" ]; then
         echo "$id: no remote"
         continue
@@ -502,7 +564,7 @@ case $cmd in
       printf '%s' "${why:-git exited with an error}"
     }
     for dir in "${dirs[@]}"; do
-      id=${dir#"$root"/}
+      id=$(repo_id "$dir")
       if [ -z "$(git -C "$dir" remote)" ]; then
         echo "$id: no remote"
         continue
