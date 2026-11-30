@@ -492,6 +492,35 @@ out=$(repos fetch n/super/paper 2>&1)
 check "nested: one named alone is only itself" [ "$out" = "n/super/paper: fetched" ]
 out=$(repos pull n/plain 2>&1)
 check "nested: a superproject not nested is only itself" [ "$out" = "n/plain: no remote" ]
+# Push order and the guard. A superproject commit pinning a new paper commit:
+# the paper goes up first, so git's check lets the superproject follow.
+commit "$S/paper" k "1" "paper: pinned"
+git -C "$S" add paper
+git -C "$S" commit -q -m "chore: pin paper"
+out=$(REPOS_EXCLUDE='["n/super/skipped"]' repos push n/super 2>&1)
+code=$?
+printf '%s\n' "$out" | sed 's/^/      /'
+check "nested: push takes the submodule before its superproject" \
+  [ "$(grep -n '^n/super/paper: ' <<<"$out" | cut -d: -f1)" -lt "$(grep -n '^n/super: ' <<<"$out" | cut -d: -f1)" ]
+check "nested: ...both pushed, exit 0" [ "$code" -eq 0 ] && grep -qx "n/super/paper: main: pushed 1" <<<"$out" &&
+  grep -qx "n/super: main: pushed 1" <<<"$out"
+# other's own push is refused (its remote conflicts), so the superproject commit
+# pinning other's unpushed commit must not go up either.
+git -C "$root/seed-other" pull -q --no-rebase 2>/dev/null
+commit "$root/seed-other" g "remote" "other: remote"
+git -C "$root/seed-other" push -q origin main
+commit "$S/other" g "local" "other: local"
+git -C "$S" add other
+git -C "$S" commit -q -m "chore: pin other"
+super_before=$(git --git-dir="$root/n-super.git" rev-parse main)
+out=$(REPOS_EXCLUDE='["n/super/skipped"]' repos push n/super 2>&1)
+code=$?
+printf '%s\n' "$out" | sed 's/^/      /'
+check "nested: the submodule's push is refused" [ "$code" -eq 3 ] &&
+  grep -qx "n/super/other: main: not pushed: diverged from origin/main, and merging it conflicts in 1 file(s)" <<<"$out"
+check "nested: ...so the superproject pinning it is refused" \
+  grep -qx "n/super: main: not pushed: it pins commits of other that are on no remote (push those first)" <<<"$out"
+check "nested: ...and its remote is unchanged" [ "$(git --git-dir="$root/n-super.git" rev-parse main)" = "$super_before" ]
 unset REPOS_NESTED
 
 repos nonsense >/dev/null 2>&1

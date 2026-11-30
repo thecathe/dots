@@ -28,7 +28,10 @@
 # of its own, ID `<owner>/<name>/<path>`, right after its superproject, and a
 # `fetch`, `pull` or `push` of the superproject, bare or named, covers them
 # too. Which submodules a clone has checked out is the per-host choice; this
-# only follows git's own state. A submodule's `.git` may be a file (git's
+# only follows git's own state. A push takes the nested ones before their
+# superproject, and pushes the superproject with git's own guard
+# (`--recurse-submodules=check`), so a superproject commit never reaches its
+# remote before the submodule commits it pins have reached theirs. A submodule's `.git` may be a file (git's
 # absorbed layout) or a directory.
 #
 # Per repository: the branch (or the detached commit), the integration branch
@@ -143,14 +146,19 @@ repo_dir() {
   printf '%s\n' "$dir"
 }
 
+# is_nested ID: whether ID is in `nested`.
+is_nested() {
+  [ "$nested" != "[]" ] || return 1 # the usual case: no jq per repository
+  jq -n -e --arg id "$1" --argjson n "$nested" '$n | index($id) != null' >/dev/null
+}
+
 # with_nested DIR: DIR, then, when its ID is in `nested`, the directory of each
 # submodule checked out in it that is not excluded.
 with_nested() {
   local dir=$1
   local id=${dir#"$root"/}
   printf '%s\n' "$dir"
-  [ "$nested" != "[]" ] || return 0 # the usual case: no jq per repository
-  jq -n -e --arg id "$id" --argjson n "$nested" '$n | index($id) != null' >/dev/null || return 0
+  is_nested "$id" || return 0
   local sub
   # $sm_path is set by `git submodule foreach` (relative to the superproject).
   # shellcheck disable=SC2016
@@ -175,6 +183,25 @@ chosen_dirs() {
     d=$(repo_dir "$id") || exit 2
     mapfile -t -O "${#dirs[@]}" dirs < <(with_nested "$d")
   done
+}
+
+# children_first: reorder `dirs` (as chosen_dirs leaves it, each superproject
+# followed by its nested ones) so that the nested ones come before their
+# superproject. For push: a submodule's commits go up before the superproject
+# commits that pin them.
+children_first() {
+  local ordered=() i=0 j n=${#dirs[@]} parent
+  while [ "$i" -lt "$n" ]; do
+    parent=${dirs[i]}
+    j=$((i + 1))
+    while [ "$j" -lt "$n" ] && [[ ${dirs[j]} == "$parent"/* ]]; do
+      ordered+=("${dirs[j]}")
+      j=$((j + 1))
+    done
+    ordered+=("$parent")
+    i=$j
+  done
+  dirs=("${ordered[@]}")
 }
 
 # Every listed repository directory under the root, sorted: not excluded, and of
@@ -455,9 +482,18 @@ case $cmd in
     # "ID: BRANCH: merged R/B, pushed N" or "ID: BRANCH: [merged R/B, ]not
     # pushed: why", and per repository "ID: nothing to push", "ID: no remote"
     # or "ID: not pushed: fetch failed: why". Exit 3 if any was not pushed.
+    #
+    # Nested repositories go before their superproject, and a superproject in
+    # `nested` is pushed with `--recurse-submodules=check`: git refuses the
+    # push if a commit in it pins a submodule commit that no remote of that
+    # submodule has (say, the submodule's own push was just refused), so the
+    # remote never gets a pin it cannot resolve. A clone set to
+    # `push.recurseSubmodules=on-demand` keeps that instead: git then pushes
+    # the submodule itself first, and refuses the same way if it cannot.
     shift
     refused=0
     chosen_dirs "$@"
+    children_first
     first_error() { # the first error line of git's output
       local why
       why=$(grep -m 1 -E '^(fatal|error|remote): ' <<<"$1" | sed -E 's/^(fatal|error|remote): //')
@@ -478,6 +514,10 @@ case $cmd in
         continue
       fi
       any=0
+      recurse=()
+      if is_nested "$id" && [ "$(git -C "$dir" config push.recurseSubmodules)" != on-demand ]; then
+        recurse=(--recurse-submodules=check)
+      fi
       while IFS=$'\t' read -r b upref remote remoteref; do
         case $upref in refs/remotes/*) ;; *) continue ;; esac # no upstream, or a local one
         git -C "$dir" rev-parse -q --verify "$upref" >/dev/null || continue # gone
@@ -539,10 +579,17 @@ case $cmd in
           merged="merged $up, "
           ahead=$(git -C "$dir" rev-list --count "$upref..refs/heads/$b")
         fi
-        if out=$(timeout 120 git -C "$dir" push --quiet "$remote" "refs/heads/$b:$remoteref" 2>&1); then
+        if out=$(timeout 120 git -C "$dir" push --quiet "${recurse[@]}" "$remote" "refs/heads/$b:$remoteref" 2>&1); then
           echo "$id: $b: ${merged}pushed $ahead"
         else
-          echo "$id: $b: ${merged}not pushed: $(first_error "$out")"
+          case $out in
+            *"found on any remote"*)
+              subs=$(awk '/found on any remote/ { on = 1; next } on && /^  [^ ]/ { sub(/^ +/, ""); printf "%s%s", sep, $0; sep = ", " } on && /^$/ { exit }' <<<"$out")
+              why="it pins commits of ${subs:-a submodule} that are on no remote (push those first)"
+              ;;
+            *) why=$(first_error "$out") ;;
+          esac
+          echo "$id: $b: ${merged}not pushed: $why"
           refused=1
         fi
       done < <(git -C "$dir" for-each-ref refs/heads \
