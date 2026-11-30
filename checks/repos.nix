@@ -11,8 +11,15 @@
 #
 # repos-extra-option is the same for `extra`: a repository outside the root,
 # declared with its ID, listed by the package built with it.
+#
+# repos-nested-owners-option: `nestedOwners` likewise, with a submodule that
+# only the owner's being named makes appear.
 {inputs}: let
   pkgs = inputs.nixpkgs.legacyPackages.x86_64-linux;
+  withNestedOwners = import ../modules/home/repos/package.nix {
+    inherit pkgs;
+    nestedOwners = ["q"];
+  };
   withExtra = import ../modules/home/repos/package.nix {
     inherit pkgs;
     # The build directory of a Nix sandbox, where the check makes it.
@@ -57,6 +64,33 @@ in {
     if [ "$got" != "$want" ]; then
       echo "listed: $got" >&2
       echo "wanted: $want (the extra repository the package was built with)" >&2
+      exit 1
+    fi
+    touch $out
+  '';
+
+  repos-nested-owners-option = pkgs.runCommand "repos-nested-owners-option" {nativeBuildInputs = [withNestedOwners pkgs.git pkgs.jq];} ''
+    export HOME=$TMPDIR
+    git config --global protocol.file.allow always
+    git config --global user.name tester
+    git config --global user.email tester@example.invalid
+    git config --global init.defaultBranch main
+    git init -q lib
+    echo 1 >lib/f
+    git -C lib add f
+    git -C lib commit -q -m one
+    mkdir -p g/q g/o
+    git init -q g/q/a
+    git -C g/q/a submodule add -q "$PWD/lib" sub
+    git -C g/q/a commit -q -m sub
+    git init -q g/o/b
+    git -C g/o/b submodule add -q "$PWD/lib" sub
+    git -C g/o/b commit -q -m sub
+    got=$(REPOS_ROOT=$PWD/g repos --json | jq -r '.repos | map(.id) | join(",")')
+    want="o/b,q/a,q/a/sub"
+    if [ "$got" != "$want" ]; then
+      echo "listed: $got" >&2
+      echo "wanted: $want (the submodule of the owner the package was built with, not the other's)" >&2
       exit 1
     fi
     touch $out
