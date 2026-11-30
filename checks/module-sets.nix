@@ -99,7 +99,7 @@
     claude = c: c.programs.claude-code.enable;
     obsidian = c: c.programs.obsidian.enable;
   };
-  homeOptIn = ["vscode" "dictation" "globalprotect" "repos" "rebuild" "servicesCli"];
+  homeOptIn = ["vscode" "dictation" "globalprotect" "repos" "group" "rebuild" "servicesCli"];
 
   nixosAreas = {
     direnv = c: c.programs.direnv.enable;
