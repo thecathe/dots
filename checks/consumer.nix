@@ -438,6 +438,8 @@
       owners = ["me"];
       exclude = ["me/big"];
       integration = {"me/x" = "dev";};
+      # Not set below: the option's default, on, is what package.nix must be given.
+      bump = true;
     };
     on =
       (consumerConfig [

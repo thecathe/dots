@@ -109,8 +109,8 @@ in {
 
     bump = lib.mkOption {
       type = lib.types.bool;
-      default = false;
-      example = true;
+      default = true;
+      example = false;
       description = ''
         Whether `repos push` makes each group record the pushed heads of its
         members kept like clones (`ignore = all` and `update = none` in its
@@ -121,7 +121,10 @@ in {
         its members have pushed. Only a head that is on a remote and follows the
         recorded commit is recorded; other submodules are never touched.
         `repos push --bump`/`--no-bump` overrides this for one run, and `repos
-        bump` records one level without pushing whatever this says.
+        bump` records one level without pushing whatever this says. On by
+        default: a repository with no kept members (every one outside such a
+        group) is pushed exactly as without it. The package built on its own
+        (`package.nix` with no arguments) leaves it off.
       '';
     };
 
