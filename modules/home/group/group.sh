@@ -165,7 +165,22 @@ references() {
   git -C "$1" config -f .gitmodules --get-regexp '^reference\..*\.url$' 2>/dev/null |
     sed -E 's/^reference\.(.*)\.url (.*)$/\1\t\2/'
 }
-is_group() { [ -f "$1/.gitmodules" ] && [ -n "$(members "$1")$(locals "$1")$(references "$1")" ]; }
+# kept GROUPDIR NAME: whether the submodule NAME is kept like an ordinary clone
+# (`ignore = all` and `update = none`), the way a group keeps its members. A
+# repository whose submodules are all ordinary ones
+# (beam-bug-crawler, with `archive/private`) is not a group.
+# kept_members GROUPDIR: "name<TAB>path" of those.
+kept() { [ "$(gm "$1" "$2" ignore)" = all ] && [ "$(gm "$1" "$2" update)" = none ]; }
+kept_members() {
+  local name path
+  while IFS=$'\t' read -r name path; do
+    [ -n "$name" ] && kept "$1" "$name" && printf '%s\t%s\n' "$name" "$path"
+  done < <(members "$1")
+}
+# is_group DIR: whether DIR is a group: it has a member kept like a clone, a
+# local-only member or a reference. A repository with ordinary submodules only
+# is not one, so `-r` does not open it and the store has nothing to say of it.
+is_group() { [ -f "$1/.gitmodules" ] && [ -n "$(kept_members "$1")$(locals "$1")$(references "$1")" ]; }
 present() { [ -e "$1/.git" ]; } # present DIR: a repository is checked out there
 
 # url_key URL: the owner and name in a url, whatever its form (the last two

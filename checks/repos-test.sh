@@ -699,6 +699,37 @@ check "deep: the deepest refusal holds back every level above it" [ "$code" -eq 
 check "deep: ...and neither remote changed" [ "$(git --git-dir="$root/d-top.git" rev-parse main)" = "$top_before" ] '&&' \
   [ "$(git --git-dir="$root/d-mid.git" rev-parse main)" = "$mid_before" ]
 
+# Local-only members (`group add --local`): `[local "NAME"] path =` in a group's
+# .gitmodules, which no submodule command reads. l/top (no remote) holds solo,
+# a local-only member that is a group itself, holding the local-only inner and
+# the submodule sub; gone is a local entry not cloned here, and wt one whose
+# .git is a file (a linked worktree, never a member). Each is listed after the
+# repository whose entry it is, with that one as its parent.
+L=$g/l/top
+git init -q "$L"
+git init -q "$L/solo"
+git init -q "$L/solo/inner"
+commit "$L/solo/inner" f 1 one
+git -C "$L/solo" submodule add -q "$root/n-plainsub.git" sub
+printf '[local "inner"]\n\tpath = inner\n' >>"$L/solo/.gitmodules"
+commit "$L/solo" f 1 "solo"
+git -C "$L/solo" worktree add -q "$L/wt" 2>/dev/null
+printf '[local "solo"]\n\tpath = solo\n[local "gone"]\n\tpath = gone\n[local "wt"]\n\tpath = wt\n' >"$L/.gitmodules"
+commit "$L" .gitignore "solo" "top"
+json=$(REPOS_OWNERS='["l"]' REPOS_NESTED='["l/top"]' repos --json)
+check "local: local-only members are listed, at any depth, beside submodules" \
+  [ "$(ids)" = "l/top,l/top/solo,l/top/solo/inner,l/top/solo/sub" ]
+check "local: parent is the group whose entry it is" is l/top/solo .parent l/top '&&' \
+  is l/top/solo/inner .parent l/top/solo '&&' is l/top/solo/sub .parent l/top/solo
+json=$(REPOS_OWNERS='["l"]' REPOS_NESTED='[]' repos --json)
+check "local: not nested, none of it" [ "$(ids)" = "l/top" ]
+json=$(REPOS_OWNERS='["l"]' REPOS_NESTED='["l/top"]' REPOS_EXCLUDE='["l/top/solo"]' repos --json)
+check "local: excluding one leaves out what is under it" [ "$(ids)" = "l/top" ]
+out=$(REPOS_OWNERS='["l"]' REPOS_NESTED='["l/top"]' repos push l/top 2>&1)
+check "local: a push of the group covers them" has "l/top/solo/inner: no remote" '&&' has "l/top/solo: no remote"
+check "local: ...each after what is under it" \
+  [ "$(grep -n '^l/top/solo/inner:' <<<"$out" | cut -d: -f1)" -lt "$(grep -n '^l/top/solo:' <<<"$out" | cut -d: -f1)" ]
+
 # Pins of members kept like clones (`repos bump`, `repos push --bump`). k/top
 # holds mid, which holds leaf, each cloned in place (its .git a directory) and
 # kept (`ignore = all`, `update = none`), the `group` layout; mid also holds

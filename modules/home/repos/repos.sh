@@ -43,6 +43,10 @@
 # (`--recurse-submodules=check`), so a commit never reaches its remote before
 # the submodule commits it pins have reached theirs, at every level. A
 # submodule's `.git` may be a file (git's absorbed layout) or a directory.
+# A group's local-only members (`[local "NAME"] path = PATH` in its
+# .gitmodules, the `group` CLI's member with no remote, which git itself never
+# reads) count the same way when cloned here, at any depth, with the group as
+# their `parent`; having no remote, a push or pull of one says so.
 # `nestedOwners` is the same for every repository of the named owners, without
 # naming each: for someone whose submodules are all their own work. It goes by
 # the owner of the superproject's ID, not by where each submodule points, so a
@@ -256,28 +260,51 @@ is_nested() {
 }
 
 # with_nested DIR: DIR, then, when it is nested (see is_nested), the directory
-# of every submodule checked out under it, at any depth (a submodule's own
-# submodules too), that is not excluded. The listing is depth first, each
-# submodule right before its own: a parent always precedes its descendants.
-# Excluding a submodule's ID leaves out everything under it as well.
+# of every repository nested under it, at any depth, that is not excluded (see
+# nested_under). The listing is depth first, each one right before its own: a
+# parent always precedes its descendants. Excluding a nested ID leaves out
+# everything under it as well.
 with_nested() {
   local dir=$1 id
   id=$(repo_id "$dir")
   printf '%s\n' "$dir"
-  # No .gitmodules, no submodules: spares git a question per repository, which
+  # No .gitmodules, nothing nested: spares git a question per repository, which
   # matters once a whole owner is nested.
   [ -f "$dir/.gitmodules" ] || return 0
   is_nested "$id" || return 0
-  local sub
-  # $displaypath is set by `git submodule foreach`: the submodule's path from
-  # the directory it was started in, whatever the depth.
+  nested_under "$dir" "$id"
+}
+
+# local_paths DIR: the path of each local-only member in DIR's .gitmodules
+# (`[local "NAME"] path = PATH`, written by the `group` CLI; git itself never
+# reads that section).
+local_paths() {
+  git -C "$1" config -f .gitmodules --get-regexp '^local\..*\.path$' 2>/dev/null | sed -E 's/^local\..*\.path //'
+}
+
+# nested_under DIR ID: the directories of the repositories nested directly in
+# the repository at DIR (listed as ID), each followed by those nested in it:
+# every submodule checked out here (`git submodule foreach` visits it whether
+# or not git has initialised it or counts it as active; its .git a directory
+# or a file), and every local-only member of a group (`group add --local`),
+# which no submodule command knows of, cloned here (its .git a directory). In
+# path order; an excluded ID is left out with everything under it.
+nested_under() {
+  local dir=$1 id=$2 sub
+  [ -f "$dir/.gitmodules" ] || return 0
+  # $sm_path is set by `git submodule foreach`: the submodule's path in DIR.
   # shellcheck disable=SC2016
-  git -C "$dir" submodule foreach --recursive --quiet 'printf "%s\n" "$displaypath"' 2>/dev/null |
-    while IFS= read -r sub; do
-      jq -n -e --arg id "$id/$sub" --argjson ex "$exclude" \
-        '$ex | all(. as $e | $id != $e and (($id | startswith($e + "/")) | not))' >/dev/null &&
-        printf '%s\n' "$dir/$sub"
+  {
+    git -C "$dir" submodule foreach --quiet 'printf "%s\n" "$sm_path"' 2>/dev/null
+    local_paths "$dir" | while IFS= read -r sub; do
+      [ -d "$dir/$sub/.git" ] && printf '%s\n' "$sub"
     done
+  } | LC_ALL=C sort -u | while IFS= read -r sub; do
+    [ -n "$sub" ] || continue
+    jq -n -e --arg id "$id/$sub" --argjson ex "$exclude" '$ex | index($id) == null' >/dev/null || continue
+    printf '%s\n' "$dir/$sub"
+    nested_under "$dir/$sub" "$id/$sub"
+  done
 }
 
 # chosen_dirs [--only] [ID|DIR...]: into the array `dirs`, every listed
@@ -465,6 +492,16 @@ describe() {
   # the root, say) does not count as a parent.
   local parent_id="" super
   super=$(g rev-parse --show-superproject-working-tree 2>/dev/null)
+  # A local-only member is no submodule, so git knows no superproject: it is
+  # the repository just above it whose .gitmodules has it as `[local]`. Only
+  # asked of a nested ID (three parts or more): a repository at the top has none.
+  if [ -z "$super" ] && [ "$id" != "${id#*/*/}" ]; then
+    local up=${dir%/*}
+    while [ -n "$up" ] && [ ! -e "$up/.git" ]; do up=${up%/*}; done
+    if [ -n "$up" ] && [ -f "$up/.gitmodules" ] && local_paths "$up" | grep -qxF -- "${dir#"$up"/}"; then
+      super=$up
+    fi
+  fi
   if [ -n "$super" ]; then
     parent_id=$(repo_id "$super")
     case $parent_id in /*) parent_id="" ;; esac
