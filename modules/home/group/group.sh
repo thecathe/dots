@@ -1886,7 +1886,10 @@ rename_cmd() {
   rename_mentions "$key"
 }
 # rename_mentions OWNER/OLD: the lines in the mentions places, and in the
-# .gitmodules of the repositories `repos` lists, that still name it.
+# .gitmodules of the repositories `repos` lists, that still name it: OWNER/OLD
+# on its own (`owner/old`, "owner/old") or as a GitHub url, not as a part of a
+# path (Documents/git/owner/old, a repos ID owner/old/member), which names a
+# place, not the repository.
 rename_mentions() {
   local esc found n
   esc=$(sed 's/[][\.*^$+?(){}|/-]/\\&/g' <<<"$1")
@@ -1896,7 +1899,7 @@ rename_mentions() {
       "$repos_cmd" --json 2>/dev/null | jq -r '.repos[].path + "/.gitmodules"'
     } | while IFS= read -r m; do
       [ -n "$m" ] && [ -e "$m" ] || continue
-      grep -rnHE --exclude-dir=.git -- "(^|[^A-Za-z0-9_.-])$esc(\\.git)?(\$|[^A-Za-z0-9_.-])" "$m" 2>/dev/null
+      grep -rnHE --exclude-dir=.git -- "(^|[^A-Za-z0-9_./-]|github[.]com[/:])$esc(\\.git)?(\$|[^A-Za-z0-9_./-])" "$m" 2>/dev/null
     done | sort -u
   )
   [ -n "$found" ] || return 0
