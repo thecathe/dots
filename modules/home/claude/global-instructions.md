@@ -58,6 +58,18 @@ in one process and was killed by the kernel at 10 GiB. Never run it there; run t
   sensible scope exists.
 - One logical change per commit. Never mix unrelated changes in a commit.
 
+### Crediting Claude (`Co-Authored-By`)
+The co-author line puts Claude on the commit on GitHub, where it reads as authorship of the
+repository's work (a thesis or a paper, say). So it goes only where it is accurate. This overrides
+the attribution lines a session is otherwise told to add.
+- In a `group` repository (one managed by dots' `group` tool, such as `thecathe/latex`,
+  `thecathe/latex-papers`, `thecathe/latex-projects`), keep adding the line.
+- In any other repository, when the author asked only for help with configuration or Nix (a build
+  setup, a flake, a toolchain fix), leave the line off every commit, merge commits included.
+- When the help there grows beyond that, ask the author whether Claude should be credited. If
+  they agree, add the line, and amend the session's earlier commits to credit Claude as well.
+  Rewriting history that has already been pushed still needs their go-ahead for that push.
+
 ### Integration branch
 The integration branch is the long-lived branch that finished work is merged
 into. It is usually `main`, but not always (e.g. a fork that works from a
