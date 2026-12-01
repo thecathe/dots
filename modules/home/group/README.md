@@ -50,7 +50,7 @@ the file, so a change needs no rebuild.
 | `group add --reference SOURCE` | point at a repository elsewhere: a clone (its origin), `OWNER/NAME` (GitHub) or a url |
 | `group remove NAME [--to DIR \| --drop]` | take an entry out; a clone here moves to DIR, or is deleted when all of it is on a remote |
 | `group drop NAME...` | deselect a member and delete its checkout (only when all of it is on a remote) |
-| `group new DIR` | an empty group; inside a group it becomes a local-only member of it |
+| `group new [--adopt] DIR` | a group: empty, or with `--adopt` of a directory that holds clones already (each added in place: a member, or local-only without a remote; worktrees hidden); inside a group it becomes a local-only member of it |
 | `group publish [--public] [--owner O] [--name N] [DIR]` | create its GitHub repository (private by default), push it; a local-only member becomes a member |
 | `group move SRC DEST` | move a repository into, out of or between groups, and list where it is still named by its old place (`dots.group.mentions`) |
 | `group push \| pull \| fetch` | the whole group through `repos --only`: everything checked out under it, what its references point at, and the groups that hold those (they record the pushed heads) |

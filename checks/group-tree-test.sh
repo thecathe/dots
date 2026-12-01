@@ -267,6 +267,35 @@ check "drop: deselected, the checkout deleted (all of it on a remote)" [ "$(git 
 out=$(group drop loner 2>&1)
 check "drop: only a member with a remote" [ $? -eq 2 ] '&&' [ -d "$H/loner/.git" ]
 
+# --- new --adopt: a directory that holds clones already becomes a group of them
+A=$G0/res
+mkdir -p "$A/docs" "$A/sub"
+git clone -q "$R/c.git" "$A/r1"
+git -C "$A/r1" worktree add -q -b r1wb "$A/r1-wb"
+git init -q "$A/mine"
+commit "$A/mine" f "1" "mine: one"
+echo "notes" >"$A/docs/n.txt"
+git clone -q "$R/b.git" "$A/sub/deep"
+echo "# my own readme" >"$A/README.md"
+out=$(group new "$A" 2>&1)
+check "new: a directory that is not empty needs --adopt" [ $? -eq 1 ] '&&' hasre "is not empty: --adopt" '&&' [ ! -e "$A/.git" ]
+out=$(group new -n --adopt "$A")
+check "new -n --adopt: says what it would add, changes nothing" [ ! -e "$A/.git" ] '&&' hasre "^would add r1 as a member, in place$" '&&' \
+  hasre "^would add mine as a local-only member" '&&' hasre "^would hide the worktree /r1-wb/"
+out=$(group new --adopt "$A")
+check "new --adopt: each clone added in place, by its kind" [ $? -eq 0 ] '&&' [ "$(gm "$A" submodule.r1.url)" = "$R/c.git" ] '&&' \
+  [ "$(gm "$A" submodule.r1.ignore)" = all ] '&&' [ "$(gm "$A" local.mine.path)" = mine ] '&&' [ -d "$A/r1/.git" ] '&&' [ -d "$A/mine/.git" ]
+check "new --adopt: the author's README is left alone, the worktree hidden and still working" [ "$(cat "$A/README.md")" = "# my own readme" ] '&&' \
+  grep -qx "/r1-wb/" "$A/.git/info/exclude" '&&' [ "$(git -C "$A/r1-wb" symbolic-ref --short HEAD)" = r1wb ]
+check "new --adopt: what is not a repository is said and left" hasre "^docs/: not a repository: left as it is" '&&' \
+  hasre "^sub/: not a repository, but it holds some: group new .*/sub --adopt" '&&' \
+  [ "$(git -C "$A" status --porcelain | LC_ALL=C sort | paste -sd, -)" = "?? README.md,?? docs/,?? sub/" ]
+out=$(group new --adopt "$A/sub")
+check "new --adopt inside a group: a local-only member of it, with its own clones" [ "$(gm "$A" local.sub.path)" = sub ] '&&' \
+  [ "$(gm "$A/sub" submodule.deep.url)" = "$R/b.git" ] '&&' [ "$(git -C "$A" status --porcelain | LC_ALL=C sort | paste -sd, -)" = "?? README.md,?? docs/" ]
+out=$(group new "$G0/a" 2>&1)
+check "new: a repository that is not a group is refused" [ $? -eq 1 ] '&&' hasre "is a repository that is not a group"
+
 # --- a group that cannot take a commit is not changed
 git -C "$H" checkout -q --detach
 n=$(count "$H")

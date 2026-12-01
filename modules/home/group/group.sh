@@ -29,7 +29,9 @@
 #   group remove NAME [--to DIR|--drop]  take an entry out; a clone here moves to DIR, or is
 #                                        deleted when all of it is on a remote
 #   group drop NAME...                   deselect and delete the checkout (all of it on a remote)
-#   group new DIR                        an empty group (in a group: a local-only member of it)
+#   group new [--adopt] DIR              a group: empty, or with --adopt of a directory that holds
+#                                        clones already (each added in place); in a group, a
+#                                        local-only member of it
 #   group publish [--public] [--owner O] [--name N] [DIR]
 #                                        its GitHub repository (private by default), pushed;
 #                                        a local-only member becomes a member
@@ -125,7 +127,7 @@ usage: group [-C DIR] [status] [-r] [-a] [--json] the group's members, with -r t
                                                local-only one, or a reference
        group [-C DIR] remove [-n] NAME [--to DIR|--drop]  take an entry out of the group
        group [-C DIR] drop [-n] NAME...        deselect and delete the checkout (all of it pushed)
-       group new [-n] DIR                      an empty group
+       group new [-n] [--adopt] DIR            a group: empty, or (--adopt) of the clones already in DIR
        group publish [-n] [--public] [--owner O] [--name N] [DIR]  its GitHub repository, pushed
        group move [-n] SRC DEST                move a repository in, out of or between groups
        group [-C DIR] push|pull|fetch [-n]     the whole group, its references and what holds them
@@ -1434,25 +1436,71 @@ drop_cmd() {
   return "$rc"
 }
 
-new_now() { # new_now DIR NAME: a repository that is an empty group, committed
-  mkdir -p -- "$1" && git -C "$1" init -q -b main || return 1
-  cat >"$1/README.md" <<README
+new_now() { # new_now DIR NAME: make DIR (empty, or holding what is there already) a repository that is an empty group, committed
+  local d=$1 paths=(.gitmodules)
+  mkdir -p -- "$d" && git -C "$d" init -q -b main || return 1
+  # A README already there is left as it is (and not committed: it is the author's).
+  if [ ! -e "$d/README.md" ]; then
+    cat >"$d/README.md" <<README
 # $2
 
 A group of repositories, kept with \`group\` (dots): each member is a
 repository of its own, recorded here as a submodule but kept like an ordinary
 clone. \`group status -r\` shows the tree, \`group add\` adds a member.
 README
+    paths+=(README.md)
+  fi
   # shellcheck disable=SC2016 # literal backticks
-  printf '# The members of this group: see `group status`, and `group add` to add one.\n' >"$1/.gitmodules"
-  git -C "$1" add README.md .gitmodules && git -C "$1" commit -q -m "feat: start the $2 group"
+  printf '# The members of this group: see `group status`, and `group add` to add one.\n' >"$d/.gitmodules"
+  git -C "$d" add -- "${paths[@]}" && git -C "$d" commit -q -m "feat: start the $2 group" -- "${paths[@]}"
+}
+
+# adopt DIR: register every repository directly inside the group at DIR, in
+# place: a clone with a remote as a member, one without as a local-only member;
+# a linked worktree is hidden in the group's info/exclude (its repository comes
+# along wherever it moves); anything else is said and left as it is. Each is a
+# `group add` of its own (a subshell, so that one refusal does not stop the
+# rest). Returns 1 when any was refused.
+adopt() {
+  local d=$1 c rc=0 kind
+  for c in "$d"/* "$d"/.[!.]*; do
+    [ -d "$c" ] || continue
+    [ "$(basename "$c")" != .git ] || continue
+    case $(repo_kind "$c") in
+      repo)
+        kind=member
+        git -C "$c" config --get remote.origin.url >/dev/null || kind=local
+        if [ "$dry" = true ] && [ ! -e "$d/.git" ]; then
+          echo "would add $(basename "$c") as a $( [ $kind = local ] && echo "local-only member (it has no remote)" || echo member), in place"
+        else
+          (add_member "$d" "$kind" "$c" "" "" "") || rc=1
+        fi
+        ;;
+      worktree)
+        act "hide the worktree /$(basename "$c")/ in $(tilde "$d")'s info/exclude" \
+          line_add "$d/.git/info/exclude" "/$(basename "$c")/"
+        ;;
+      absorbed)
+        echo "$(basename "$c"): a submodule of another repository: left as it is"
+        ;;
+      *)
+        if find "$c" -mindepth 1 -maxdepth 3 -name .git -print -quit 2>/dev/null | grep -q .; then
+          echo "$(basename "$c")/: not a repository, but it holds some: group new $(tilde "$c") --adopt makes it a group of them"
+        else
+          echo "$(basename "$c")/: not a repository: left as it is (it shows as untracked in the group)"
+        fi
+        ;;
+    esac
+  done
+  return "$rc"
 }
 
 new_cmd() {
-  local arg="" dir pg rel
+  local arg="" dir pg rel adopt_them=false
   while [ $# -gt 0 ]; do
     case $1 in
       -n | --dry-run) dry=true ;;
+      --adopt) adopt_them=true ;;
       -*) usage ;;
       *)
         [ -z "$arg" ] || usage
@@ -1465,13 +1513,18 @@ new_cmd() {
   dir=$(realpath -m -- "$arg")
   if [ -e "$dir/.git" ] && [ -f "$dir/.gitmodules" ]; then
     echo "$(tilde "$dir"): a group already"
-  elif [ -e "$dir" ] && [ -n "$(ls -A "$dir")" ]; then
-    die 1 "$(tilde "$dir") exists and is not empty"
+  elif [ -e "$dir/.git" ]; then
+    die 1 "$(tilde "$dir") is a repository that is not a group (it has no .gitmodules)"
+  elif [ -e "$dir" ] && [ ! -d "$dir" ]; then
+    die 1 "$(tilde "$dir") is not a directory"
+  elif [ -e "$dir" ] && [ -n "$(ls -A "$dir")" ] && [ "$adopt_them" = false ]; then
+    die 1 "$(tilde "$dir") is not empty: --adopt makes it a group of what is in it (each repository in place)"
   fi
   pg=$(group_around "$dir") || exit 1
   [ -z "$pg" ] || guard "$pg"
   if [ ! -e "$dir/.git" ]; then
-    act "make the group $(tilde "$dir") (a repository on main, with a README and an empty .gitmodules)" new_now "$dir" "$(basename "$dir")" || exit 1
+    act "make the group $(tilde "$dir") (a repository on main, with a .gitmodules$([ -e "$dir/README.md" ] || echo " and a README"))" \
+      new_now "$dir" "$(basename "$dir")" || exit 1
   fi
   if [ -n "$pg" ]; then
     rel=${dir#"$pg"/}
@@ -1482,7 +1535,12 @@ new_cmd() {
       register_local "$pg" "$rel" "$rel" || exit 1
     fi
   fi
-  echo "next: group publish $(tilde "$dir") makes its GitHub repository (private) and pushes it"
+  local rc=0
+  [ "$adopt_them" = false ] || adopt "$dir" || rc=1
+  if [ -z "$(git -C "$dir" config --get remote.origin.url 2>/dev/null)" ]; then
+    echo "next: group publish $(tilde "$dir") makes its GitHub repository (private) and pushes it"
+  fi
+  return "$rc"
 }
 
 publish_cmd() {
