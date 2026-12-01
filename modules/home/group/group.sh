@@ -6,8 +6,10 @@
 # in .gitmodules with `ignore = all` and `update = none` so that git neither
 # shows its commits as changes nor moves it. A group may hold groups.
 #
-#   group [status] [-r] [--json] [DIR]   the group at DIR (default: the repository you are in),
-#                                        its members, and with -r theirs
+#   group [status] [-r] [-a] [--json] [DIR]
+#                                        the group at DIR (default: the repository you are in),
+#                                        its members, and with -r theirs; with -a the pins of
+#                                        members not here too, from their remotes
 #   group select NAME...                 carry these members here (submodule.NAME.active = true)
 #   group deselect NAME...               do not carry them (submodule.NAME.active = false);
 #                                        a checkout that is there stays
@@ -32,6 +34,15 @@
 # has a section for (the file wins) and leaves the others as they are; `status`
 # says where the two differ; `record` writes git's state to the file. Without a
 # store, `group` works from git's state alone.
+#
+# Pins: a group records the exact commit of each member (its pin), and with
+# members kept like clones git never shows that the member has moved on. So
+# `status` compares the two for each kept member checked out here, and says
+# when the pin is out of date (`repos push`, with dots.repos.bump, records the
+# pushed head), the clone is behind it, or the two diverged. A member this
+# machine does not carry is not mentioned unless `-a` (`--all`) asks its remote
+# for the head of its branch (the `branch` in .gitmodules, else HEAD); a remote
+# that cannot be reached says so. The JSON has a `pin` per kept member.
 #
 # NAME is a member's path in its group, or its name in .gitmodules; through a
 # group that is itself a member it is a path of paths (`papers/survey-beam`),
@@ -64,7 +75,7 @@ host=${GROUP_HOST:-${GROUP_DEFAULT_HOST:-}}
 
 usage() {
   cat >&2 <<'EOF'
-usage: group [-C DIR] [status] [-r] [--json]   the group's members, with -r theirs
+usage: group [-C DIR] [status] [-r] [-a] [--json] the group's members, with -r theirs, with -a every pin
        group [-C DIR] select NAME...           carry these members here
        group [-C DIR] deselect NAME...         do not carry them (nothing is deleted)
        group [-C DIR] sync [-r]                clone every selected member that is not here
@@ -250,6 +261,74 @@ resolve_top() {
   [ -f "$top/.gitmodules" ] || die 2 "$top has no .gitmodules: it is not a group"
 }
 
+# remote_url GROUPDIR URL: URL as git would fetch it: one relative to the group
+# (`../x.git`) resolved against the group's own origin, as `git submodule` does.
+remote_url() {
+  local gd=$1 url=$2 base
+  case $url in
+    ./* | ../*)
+      base=$(git -C "$gd" remote get-url origin 2>/dev/null) || base=$gd
+      while :; do
+        case $url in
+          ./*) url=${url#./} ;;
+          ../*)
+            url=${url#../}
+            base=${base%/*}
+            ;;
+          *) break ;;
+        esac
+      done
+      printf '%s/%s\n' "$base" "$url"
+      ;;
+    *) printf '%s\n' "$url" ;;
+  esac
+}
+
+# pin_json GROUPDIR NAME PATH: what the group records for a kept member (its pin)
+# against where the member is. A member checked out here is compared with its
+# clone: "current", "stale" (the member moved on; `repos push` records it once
+# its head is pushed), "behind" (the clone is behind its pin: pull it) or
+# "diverged". One that is not here is only compared with `--all`, by asking its
+# remote for the head of its branch: "current", "stale", or "unknown" when the
+# remote cannot be reached; without `--all`, null. No pin recorded: null.
+pin_json() {
+  local gd=$1 name=$2 path=$3 dir rec head="" source=null state=null pushed=null url ref
+  dir=$gd/$path
+  rec=$(git -C "$gd" ls-tree HEAD -- "$path" 2>/dev/null | awk '$2 == "commit" { print $3 }')
+  [ -n "$rec" ] || {
+    echo null
+    return
+  }
+  if present "$dir"; then
+    source='"clone"'
+    head=$(git -C "$dir" rev-parse -q --verify HEAD 2>/dev/null)
+    if [ -z "$head" ]; then state='"unknown"'
+    elif [ "$head" = "$rec" ]; then state='"current"'
+    elif git -C "$dir" merge-base --is-ancestor "$rec" "$head" 2>/dev/null; then state='"stale"'
+    elif git -C "$dir" merge-base --is-ancestor "$head" "$rec" 2>/dev/null; then state='"behind"'
+    else state='"diverged"'; fi
+    if [ -n "$head" ]; then
+      pushed=false
+      [ -n "$(git -C "$dir" branch -r --contains "$head" 2>/dev/null)" ] && pushed=true
+    fi
+  elif [ "$all" = true ]; then
+    source='"remote"'
+    url=$(gm "$gd" "$name" url || true)
+    ref=$(gm "$gd" "$name" branch || true)
+    ref=${ref:+refs/heads/$ref}
+    if [ -n "$url" ]; then
+      url=$(remote_url "$gd" "$url")
+      head=$(timeout 30 git ls-remote "$url" "${ref:-HEAD}" 2>/dev/null |
+        awk -v want="${ref:-HEAD}" '$2 == want { print $1; exit }')
+    fi
+    if [ -z "$head" ]; then state='"unknown"'
+    elif [ "$head" = "$rec" ]; then state='"current"'
+    else state='"stale"'; fi
+  fi
+  jq -n -c --arg rec "$rec" --arg head "$head" --argjson source "$source" --argjson state "$state" --argjson pushed "$pushed" \
+    '{recorded: $rec, head: (if $head == "" then null else $head end), source: $source, state: $state, pushed: $pushed}'
+}
+
 # member_json GROUPDIR NAME PATH RECURSIVE: one member, as JSON.
 member_json() {
   local gd=$1 name=$2 path=$3 rec=$4 dir url branch ignore update
@@ -271,7 +350,10 @@ member_json() {
   else
     state="off"
   fi
-  local head="" detached=false dirty=0 ahead=null behind=null counts sub=null isgroup=false storej=null
+  local head="" detached=false dirty=0 ahead=null behind=null counts sub=null isgroup=false storej=null pinj=null
+  if [ "$ignore" = all ] && [ "$update" = none ]; then
+    pinj=$(pin_json "$gd" "$name" "$path")
+  fi
   if [ "$here" = true ]; then
     head=$(git -C "$dir" symbolic-ref --short -q HEAD) || {
       detached=true
@@ -294,7 +376,7 @@ member_json() {
     --arg ignore "$ignore" --arg update "$update" --arg state "$state" --arg head "$head" \
     --argjson selected "$selected" --argjson here "$here" --argjson detached "$detached" \
     --argjson dirty "$dirty" --argjson ahead "$ahead" --argjson behind "$behind" \
-    --argjson isgroup "$isgroup" --argjson members "$sub" --argjson store "$storej" '{
+    --argjson isgroup "$isgroup" --argjson members "$sub" --argjson store "$storej" --argjson pin "$pinj" '{
       name: $name, path: $path,
       url: (if $url == "" then null else $url end),
       branch: (if $branch == "" then null else $branch end),
@@ -303,7 +385,7 @@ member_json() {
       head: (if $here then $head else null end),
       detached: $detached, dirty: $dirty,
       ahead: $ahead, behind: $behind,
-      group: $isgroup, members: $members, store: $store
+      group: $isgroup, members: $members, store: $store, pin: $pin
     }'
 }
 
@@ -322,6 +404,7 @@ status_cmd() {
     case $1 in
       -r | --recursive) rec=true ;;
       --json) json=true ;;
+      -a | --all) all=true ;;
       -*) usage ;;
       *) [ -z "$dir" ] || usage; dir=$1 ;;
     esac
@@ -350,11 +433,22 @@ status_cmd() {
   # `-r` is what opens them.
   jq -r '
     def drifted: .store != null and (((.store.drift.notRecorded | length) + (.store.drift.notSelected | length)) > 0);
+    def short: .[0:7];
+    def pinnote: .pin as $p | if $p == null then empty
+      elif $p.state == "stale" and $p.source == "clone" then
+        "pin out of date (recorded \($p.recorded | short), head \($p.head | short)"
+        + (if $p.pushed then "; repos push records it)" else ", not pushed yet)" end)
+      elif $p.state == "stale" then "pin out of date (recorded \($p.recorded | short), remote \($p.head | short))"
+      elif $p.state == "behind" then "behind its pin \($p.recorded | short) (pull it)"
+      elif $p.state == "diverged" then "pin \($p.recorded | short) and head \($p.head | short) have diverged"
+      elif $p.state == "unknown" and $p.source == "remote" then "pin \($p.recorded | short): remote not reached"
+      else empty end;
     def notes: [
       (if .kept then empty else "not kept as a clone here (needs ignore = all, update = none)" end),
       (if .detached then "detached" else empty end),
       (if .group and .members == null then "a group (-r to open)" else empty end),
-      (if drifted then "differs from the store" else empty end)
+      (if drifted then "differs from the store" else empty end),
+      pinnote
     ] | join("; ");
     def rows($d):
       .members[]? | (
@@ -561,6 +655,7 @@ hosts_cmd() {
 }
 
 start=.
+all=false # status -a: ask the remotes of members not here for their heads
 if [ "${1:-}" = -C ]; then
   [ $# -ge 2 ] || usage
   start=$2
@@ -573,7 +668,7 @@ case $cmd in
     shift
     status_cmd "$@"
     ;;
-  -r | --recursive | --json)
+  -r | --recursive | --json | -a | --all)
     status_cmd "$@"
     ;;
   select)
