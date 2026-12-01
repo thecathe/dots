@@ -345,6 +345,71 @@ check "not a repository is exit 2" [ $? -eq 2 ]
 out=$(group -C "$W" select nosuch 2>&1)
 code=$?
 check "an unknown member is exit 2, named" [ "$code" -eq 2 ] '&&' grep -q "no member of $W is called nosuch" <<<"$out"
+# --- pins: what the group records for each kept member, against the member.
+# A fresh clone carrying a (kept, checked out); c and d kept but not here; b not
+# kept. A pin is the third field of `git ls-tree`.
+fresh p
+P=$root/p
+group -C "$P" select a >/dev/null
+group -C "$P" sync >/dev/null
+pinf() { jq -r ".members[] | select(.path == \"$1\") | .pin | $2" <<<"$json"; }
+short() { git -C "$1" rev-parse --short "${2:-HEAD}"; }
+json=$(group -C "$P" --json)
+check "pin: a member at its pin is current" [ "$(pinf a .state)" = current ] '&&' [ "$(pinf a .source)" = clone ] '&&' \
+  [ "$(pinf a .recorded)" = "$(git -C "$P" ls-tree HEAD a | awk '{ print $3 }')" ]
+check "pin: ...and the table says nothing of it" not grep -q "pin" <<<"$(group -C "$P")"
+check "pin: a member not kept has none" [ "$(pinf b .)" = null ]
+check "pin: one not here is not looked at without -a" [ "$(pinf c .state)" = null ] '&&' [ "$(pinf c .head)" = null ]
+rec_a=$(short "$P" "HEAD:a")
+commit "$P/a" g "1" "a: new"
+json=$(group -C "$P" --json)
+out=$(group -C "$P")
+check "pin: a member moved on is stale, not pushed yet" [ "$(pinf a .state)" = stale ] '&&' [ "$(pinf a .pushed)" = false ] '&&' \
+  hasre "^  a .*pin out of date \(recorded $rec_a, head $(short "$P/a"), not pushed yet\)"
+git -C "$P/a" push -q origin main
+out=$(group -C "$P")
+check "pin: ...once pushed, says repos push records it" \
+  hasre "^  a .*pin out of date \(recorded $rec_a, head $(short "$P/a"); repos push records it\)"
+check "pin: the group itself shows no change (kept like a clone)" [ -z "$(git -C "$P" status --porcelain)" ]
+git -C "$P/a" reset -q --hard HEAD~2
+json=$(group -C "$P" --json)
+check "pin: a clone behind its pin says pull it" [ "$(pinf a .state)" = behind ] '&&' \
+  grep -q "behind its pin $rec_a (pull it)" <<<"$(group -C "$P")"
+commit "$P/a" h "1" "a: sideways"
+json=$(group -C "$P" --json)
+check "pin: a clone off to the side has diverged" [ "$(pinf a .state)" = diverged ] '&&' \
+  grep -q "pin $rec_a and head $(short "$P/a") have diverged" <<<"$(group -C "$P")"
+# -a asks the remotes of the members not here.
+json=$(group -C "$P" --json -a)
+check "pin -a: one not here, at its remote's head, is current" [ "$(pinf c .state)" = current ] '&&' [ "$(pinf c .source)" = remote ]
+check "pin -a: an unreachable remote is unknown" [ "$(pinf d .state)" = unknown ] '&&' \
+  grep -q "^  d .*pin [0-9a-f]\{7\}: remote not reached" <<<"$(group -C "$P" -a)"
+check "pin: ...and without -a, nothing is said of it" not grep -q "remote not reached" <<<"$(group -C "$P")"
+commit "$root/seed-c" g "2" "c: new"
+git -C "$root/seed-c" push -q origin main
+json=$(group -C "$P" --json -a)
+check "pin -a: one whose remote moved on is stale" [ "$(pinf c .state)" = stale ] '&&' \
+  [ "$(pinf c .head)" = "$(git -C "$root/seed-c" rev-parse HEAD)" ]
+out=$(group -C "$P" -a)
+check "pin -a: ...in the table" hasre "^  c .*pin out of date \(recorded [0-9a-f]{7}, remote $(short "$root/seed-c")\)"
+check "pin -a: works as a bare flag too" grep -q "pin out of date" <<<"$(cd "$P" && group -a)"
+# A url relative to the group (`../r-c.git`) is resolved against its origin.
+git -C "$P" config -f .gitmodules submodule.c.url ../r-c.git
+json=$(group -C "$P" --json -a)
+check "pin -a: a relative url is resolved against the group's origin" [ "$(pinf c .state)" = stale ]
+git -C "$P" checkout -q -- .gitmodules
+# The branch in .gitmodules is the one asked for.
+git -C "$root/seed-c" switch -q -c other
+commit "$root/seed-c" o "1" "c: other"
+git -C "$root/seed-c" push -q origin other
+git -C "$P" config -f .gitmodules submodule.c.branch other
+json=$(group -C "$P" --json -a)
+check "pin -a: the member's branch is the one asked for" [ "$(pinf c .head)" = "$(git -C "$root/seed-c" rev-parse other)" ]
+git -C "$P" checkout -q -- .gitmodules
+git -C "$P/a" reset -q --hard origin/main
+json=$(group -C "$P" --json -r)
+check "pin: through -r, a nested member has its pin" [ "$(jq -r '.members[] | select(.path == "a") | .members[0].pin.recorded' <<<"$json")" != null ]
+
 group nonsense >/dev/null 2>&1
 check "an unknown command is usage (64)" [ $? -eq 64 ]
 group -C "$W" select >/dev/null 2>&1
