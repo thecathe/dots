@@ -34,7 +34,8 @@ in {
     };
 
     storeFile = lib.mkOption {
-      type = lib.types.nullOr (lib.types.strMatching "[^/].*\\{host\\}.*");
+      # POSIX extended regular expressions: a brace is a bracket of its own.
+      type = lib.types.nullOr (lib.types.strMatching "([^/].*)?[{]host[}].*");
       default = null;
       example = "{host}/groups.conf";
       description = ''
