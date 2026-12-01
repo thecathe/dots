@@ -49,10 +49,13 @@
 # hosts/{host}.conf), in git-config syntax,
 #
 #     [group "thecathe/latex"]
+#         path = Documents/git/thecathe/latex
 #         carry = papers
 #
 # so that a new clone, or a reinstalled machine, gets its choice back, and the
-# other hosts' choices can be read. A group is named by the owner and name in
+# other hosts' choices can be read. `path` is where the group lives on that
+# host (under $HOME), written with the section and kept by `move`, so that
+# another host can be told the layout. A group is named by the owner and name in
 # its origin's url (its path under $HOME without one). A host writes only its
 # own file, so two hosts never conflict: `select` and `deselect` change git's
 # state and this file together and commit the file alone (`repos push`
@@ -308,13 +311,58 @@ store_commit() {
   git -C "$store" commit -q -m "$1" -- "$rel"
 }
 
+# store_note_path KEY GROUPDIR: in this host's file, where the group keyed KEY
+# lives on this host (`path`, under $HOME, as written by every command that
+# writes the group's section), so that another host can be told the layout
+# (`group hosts`, `group doctor`). A group carrying nothing keeps its section
+# for it. No commit.
+store_note_path() {
+  local f
+  f=$(store_path)
+  mkdir -p "$(dirname "$f")" || return 1
+  git config -f "$f" "group.$1.path" "${2#"$HOME"/}"
+}
+
+# store_repath OLDDIR NEWDIR: after a move, the `path` of every section of this
+# host's file that names OLDDIR, or a directory in it, names the same place in
+# NEWDIR; committed.
+store_repath() {
+  store_on || return 0
+  local old=${1#"$HOME"/} new=${2#"$HOME"/} f k p n changed=false
+  f=$(store_path)
+  [ -f "$f" ] || return 0
+  while IFS= read -r k; do
+    p=$(git config -f "$f" --get "group.$k.path")
+    case $p in
+      "$old") n=$new ;;
+      "$old"/*) n=$new${p#"$old"} ;;
+      *) continue ;;
+    esac
+    if [ "$dry" = true ]; then
+      echo "would record in the store that $k is at $(shown "$n")"
+    elif git config -f "$f" "group.$k.path" "$n"; then
+      echo "store: $k is at $(shown "$n") now"
+      changed=true
+    fi
+  done < <(store_sections "$f")
+  [ "$changed" = false ] || store_commit "chore(groups): $host: what was at $(shown "$old") is at $(shown "$new")"
+}
+
+# shown PATH: a path as the store keeps it (under $HOME, else absolute), shown.
+shown() { case $1 in /*) printf '%s\n' "$1" ;; *) printf '~/%s\n' "$1" ;; esac; }
+
+# store_sections FILE: the key of each group section in FILE, once each.
+store_sections() {
+  git config -f "$1" --get-regexp '^group\..*\.(carry|path)$' 2>/dev/null | sed -E 's/^group\.(.*)\.(carry|path) .*$/\1/' | sort -u
+}
+
 # store_note_choice GROUPDIR NAME true|false: after select or deselect, record it.
 store_note_choice() {
   store_on || return 0
   local key verb=drop
   key=$(group_key "$1")
   [ "$3" = true ] && verb=carry
-  if ! store_set "$key" "$2" "$3"; then
+  if ! store_set "$key" "$2" "$3" || ! store_note_path "$key" "$1"; then
     echo "group: could not write $(store_path)" >&2
     return 1
   fi
@@ -351,7 +399,7 @@ store_rekey() {
       echo "store: $s is $n now"
       changed=true
     fi
-  done < <(git config -f "$f" --get-regexp '^group\..*\.carry$' 2>/dev/null | sed -E 's/^group\.(.*)\.carry .*$/\1/' | sort -u)
+  done < <(store_sections "$f")
   [ "$changed" = false ] || store_commit "chore(groups): $host: $old is $new now"
 }
 
@@ -858,12 +906,14 @@ sync_cmd() {
 
 # record_group GROUPDIR RECURSIVE: write what is selected in the group (and with
 # RECURSIVE in the groups under it that are here) to this host's file, replacing
-# its section; a group with nothing selected has none. Says each name.
+# its section, with where the group lives (`path`; a group with nothing selected
+# keeps that alone). Says each name.
 record_group() {
   local gd=$1 rec=$2 key name path f
   f=$(store_path)
   key=$(group_key "$gd")
   git config -f "$f" --remove-section "group.$key" 2>/dev/null
+  git config -f "$f" "group.$key.path" "${gd#"$HOME"/}"
   while IFS=$'\t' read -r name path; do
     [ -n "$name" ] || continue
     if is_active "$gd" "$name" "$path"; then
@@ -905,7 +955,7 @@ hosts_cmd() {
   resolve_top "${1:-$start}"
   # Every host's file: the pattern with `*` for the host, whose name is then
   # read back off each path.
-  local key f h names pre post files
+  local key f h names p pre post files
   pre=${store_file%%\{host\}*} post=${store_file#*\{host\}}
   files=("$store/$pre"*"$post")
   key=$(group_key "$top")
@@ -918,7 +968,8 @@ hosts_cmd() {
     h=${f#"$store/$pre"}
     h=${h%"$post"}
     names=$(git config -f "$f" --get-all "group.$key.carry" 2>/dev/null | paste -sd' ' -)
-    printf '  %s\t%s\n' "$h" "${names:--}"
+    p=$(git config -f "$f" --get "group.$key.path" 2>/dev/null)
+    printf '  %s\t%s\t%s\n' "$h" "${p:+$(shown "$p")}" "${names:--}"
   done | column -t -s $'\t'
 }
 
@@ -1606,6 +1657,11 @@ new_cmd() {
     fi
   fi
   local rc=0
+  # Where it lives, in this host's file, so the other hosts learn of it.
+  if store_on && [ "$dry" = false ]; then
+    store_note_path "$(group_key "$dir")" "$dir" &&
+      store_commit "chore(groups): $host: $(group_key "$dir") at $(tilde "$dir")" || rc=1
+  fi
   [ "$adopt_them" = false ] || adopt "$dir" || rc=1
   if [ -z "$(git -C "$dir" config --get remote.origin.url 2>/dev/null)" ]; then
     echo "next: group publish $(tilde "$dir") makes its GitHub repository (private) and pushes it"
@@ -1747,8 +1803,9 @@ move_cmd() {
     fi
   fi
   # A group with no remote is keyed in the store by its path, and so are those
-  # under it: their sections follow the move.
+  # under it: their sections follow the move. Every section's `path` does.
   store_rekey "path:${src#"$HOME"/}" "path:${dest#"$HOME"/}"
+  store_repath "$src" "$dest"
   mentions "$src" "$dest"
 }
 

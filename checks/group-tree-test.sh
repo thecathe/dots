@@ -326,12 +326,21 @@ git clone -q "$R/c.git" "$G0/pk/inner/n"
 group -C "$G0/pk/inner" add "$G0/pk/inner/n" >/dev/null
 sections() { git config -f "$ks/hosts/k.conf" --get-regexp '^group\..*\.carry$' | sed -E 's/^group\.(.*)\.carry (.*)$/\1=\2/' | LC_ALL=C sort | paste -sd' ' -; }
 check "store: groups with no remote are keyed by path" [ "$(sections)" = "path:$G0/pk/inner=n path:$G0/pk=m" ]
+# Where each group lives, as each section records it (`path`).
+paths() { git config -f "$ks/hosts/k.conf" --get-regexp '^group\..*\.path$' | sed -E 's/^group\.(.*)\.path (.*)$/\1=\2/' | LC_ALL=C sort | paste -sd' ' -; }
+check "store: each section says where its group is" [ "$(paths)" = "path:$G0/pk/inner=$G0/pk/inner path:$G0/pk=$G0/pk" ]
 out=$(group move "$G0/pk" "$G0/pk2")
 check "move: the store's path keys follow, the group's and those under it" [ "$(sections)" = "path:$G0/pk2/inner=n path:$G0/pk2=m" ] '&&' \
-  [ "$(git -C "$ks" log -1 --format=%s)" = "chore(groups): k: path:$G0/pk is path:$G0/pk2 now" ]
+  [ "$(git -C "$ks" log -1 --skip 1 --format=%s)" = "chore(groups): k: path:$G0/pk is path:$G0/pk2 now" ]
+check "move: ...and so does where each is" [ "$(paths)" = "path:$G0/pk2/inner=$G0/pk2/inner path:$G0/pk2=$G0/pk2" ] '&&' \
+  [ "$(git -C "$ks" log -1 --format=%s)" = "chore(groups): k: what was at $G0/pk is at $G0/pk2" ] '&&' \
+  [ -z "$(git -C "$ks" status --porcelain)" ]
 out=$(group publish "$G0/pk2")
 check "publish: the store's key becomes owner/name" [ "$(sections)" = "path:$G0/pk2/inner=n remotes/pk2=m" ] '&&' \
   [ "$(GROUP_HOST=k group -C "$G0/pk2" --json | jq -r '.store.drift | (.notRecorded + .notSelected) | length')" = 0 ]
+check "publish: ...where it is stays" [ "$(git config -f "$ks/hosts/k.conf" --get group.remotes/pk2.path)" = "$G0/pk2" ]
+out=$(group -C "$G0/pk2" hosts)
+check "hosts: where the group is on each host" hasre "^  k +$G0/pk2 +m\$"
 unset GROUP_STORE GROUP_HOST
 
 # --- a group that cannot take a commit is not changed

@@ -28,9 +28,13 @@ of its own, in git-config syntax:
 
 ```ini
 [group "thecathe/latex"]
+	path = Documents/git/thecathe/latex
 	carry = papers
 	carry = projects
 ```
+
+`path` is where the group lives on that host (under `$HOME`), written whenever `group` writes the section (`select`,
+`deselect`, `record`, `new`) and kept up to date by `move`, so another host can be told the layout (`hosts` shows it).
 
 `select` and `deselect` change both and commit that file alone (one commit per change, nothing else swept in; a store
 in the middle of a merge or a rebase is written, not committed, and `group` says so). `sync` makes git's state what the
