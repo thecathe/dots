@@ -37,6 +37,8 @@
 #                                        a local-only member becomes a member
 #   group move SRC DEST                  a repository to another place, in or out of groups,
 #                                        and where it is still named by its old place
+#   group rename [DIR] NAME              its GitHub repository renamed (same owner), and the
+#                                        origin, the group's .gitmodules and the store following
 #
 # Acting on a whole group, through `repos` (with -n/--dry-run, what it covers):
 #   group push|pull|fetch [DIR]          the group, everything checked out under it, what its
@@ -121,6 +123,9 @@ host=${GROUP_HOST:-${GROUP_DEFAULT_HOST:-}}
 repos_cmd=${GROUP_REPOS:-${GROUP_DEFAULT_REPOS:-repos}}
 repos_root=${GROUP_REPOS_ROOT:-${GROUP_DEFAULT_REPOS_ROOT:-$HOME/Documents/git}}
 mention_places=${GROUP_MENTIONS:-${GROUP_DEFAULT_MENTIONS:-}}
+# What `publish` puts before a group's folder name, for its repository's name
+# (`dots.group.publishPrefix`, e.g. group-); empty, the folder's name alone.
+publish_prefix=${GROUP_PUBLISH_PREFIX-${GROUP_DEFAULT_PUBLISH_PREFIX:-}}
 [ -n "$host" ] || host=$(uname -n)
 
 usage() {
@@ -139,6 +144,7 @@ usage: group [-C DIR] [status] [-r] [-a] [--json] the group's members, with -r t
        group new [-n] [--adopt] DIR            a group: empty, or (--adopt) of the clones already in DIR
        group publish [-n] [--public] [--owner O] [--name N] [DIR]  its GitHub repository, pushed
        group move [-n] SRC DEST                move a repository in, out of or between groups
+       group [-C DIR] rename [-n] [DIR] NAME   rename its GitHub repository; origin, .gitmodules, store follow
        group [-C DIR] push|pull|fetch [-n]     the whole group, its references and what holds them
        group doctor [--json] [--only KIND,...] what no longer matches where repositories are (read-only)
 NAME is a member's path, or its name in .gitmodules; `papers/survey-beam` goes through the member `papers`.
@@ -1712,7 +1718,14 @@ publish_cmd() {
     branch=$(git -C "$dir" symbolic-ref --short -q HEAD) || die 1 "$(tilde "$dir") is on no branch"
     local oldkey
     oldkey=$(group_key "$dir")
-    [ -n "$name" ] || name=$(basename "$dir")
+    if [ -z "$name" ]; then
+      name=$(basename "$dir")
+      # A group's repository is named with the prefix (so `research` does not
+      # take a name a project would want); any other keeps its folder's name.
+      if [ -n "$publish_prefix" ] && [ -f "$dir/.gitmodules" ]; then
+        case $name in "$publish_prefix"*) ;; *) name=$publish_prefix$name ;; esac
+      fi
+    fi
     if [ -z "$owner" ] && [ -n "$pgd" ]; then
       purl=$(git -C "$pgd" config --get remote.origin.url 2>/dev/null || true)
       [ -z "$purl" ] || owner=$(url_key "$purl" | cut -d/ -f1)
@@ -1815,6 +1828,82 @@ move_cmd() {
   store_rekey "path:${src#"$HOME"/}" "path:${dest#"$HOME"/}"
   store_repath "$src" "$dest"
   mentions "$src" "$dest"
+}
+
+# rename [-n] [DIR] NAME: the GitHub repository of DIR (default: the one you
+# are in) gets the name NAME (same owner), and what this machine keys by the
+# old name follows: the clone's origin, the url its group records for it in
+# .gitmodules (committed, and git's own copy synced), and this host's store
+# section. Lines that still name OWNER/OLD (the mentions places, other groups'
+# .gitmodules: references) are listed, to change by hand. GitHub redirects the
+# old name until a new repository takes it; other machines' clones and store
+# files follow when they next run it or `doctor`.
+# swap_name URL OLD NEW: URL with its last part OLD (with or without .git) as NEW.
+swap_name() {
+  local old=${2//./[.]}
+  sed -E "s#(^|[/:])$old(\\.git)?/*\$#\\1$3\\2#" <<<"$1"
+}
+rename_cmd() {
+  local a=() new dir url key owner old newkey newurl r kind="" pgd="" pname="" ppath="" murl newm
+  while [ $# -gt 0 ]; do
+    case $1 in
+      -n | --dry-run) dry=true ;;
+      -*) usage ;;
+      *) a+=("$1") ;;
+    esac
+    shift
+  done
+  case ${#a[@]} in
+    1) dir=$start new=${a[0]} ;;
+    2) dir=${a[0]} new=${a[1]} ;;
+    *) usage ;;
+  esac
+  [[ $new =~ ^[A-Za-z0-9_.-]+$ ]] || die 64 "$new is not a repository name (no owner, no slash)"
+  dir=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || die 2 "$dir is not in a git repository"
+  url=$(git -C "$dir" config --get remote.origin.url) || die 1 "$(tilde "$dir") has no remote: group publish names it"
+  key=$(url_key "$url")
+  owner=${key%/*} old=${key#*/} newkey=$owner/$new
+  [ "$new" != "$old" ] || die 1 "it is called $key already"
+  newurl=$(swap_name "$url" "$old" "$new")
+  if r=$(container "$dir"); then
+    IFS=$'\t' read -r kind pgd pname ppath <<<"$r"
+  fi
+  [ "$kind" != member ] || guard "$pgd"
+  act "rename the GitHub repository $key to $newkey" "${GROUP_GH:-gh}" repo rename "$new" -R "$key" --yes || exit 1
+  act "point origin of $(tilde "$dir") at $newurl" git -C "$dir" remote set-url origin "$newurl" || exit 1
+  if [ "$kind" = member ]; then
+    murl=$(gm "$pgd" "$pname" url || true)
+    newm=$(swap_name "$murl" "$old" "$new")
+    if [ -n "$murl" ] && [ "$newm" != "$murl" ]; then
+      act "record $newm for $pname in $(tilde "$pgd")/.gitmodules" git -C "$pgd" config -f .gitmodules "submodule.$pname.url" "$newm" || exit 1
+      if git -C "$pgd" config --get "submodule.$pname.url" >/dev/null 2>&1; then
+        act "sync git's own copy of that url" git -C "$pgd" submodule sync -q -- "$ppath" || exit 1
+      fi
+      commit_paths "$pgd" "chore(group): $pname is $newkey now" .gitmodules || exit 1
+    fi
+  fi
+  store_rekey "$key" "$newkey"
+  rename_mentions "$key"
+}
+# rename_mentions OWNER/OLD: the lines in the mentions places, and in the
+# .gitmodules of the repositories `repos` lists, that still name it.
+rename_mentions() {
+  local esc found n
+  esc=$(sed 's/[][\.*^$+?(){}|/-]/\\&/g' <<<"$1")
+  found=$(
+    {
+      printf '%s\n' "$mention_places"
+      "$repos_cmd" --json 2>/dev/null | jq -r '.repos[].path + "/.gitmodules"'
+    } | while IFS= read -r m; do
+      [ -n "$m" ] && [ -e "$m" ] || continue
+      grep -rnHE --exclude-dir=.git -- "(^|[^A-Za-z0-9_.-])$esc(\\.git)?(\$|[^A-Za-z0-9_.-])" "$m" 2>/dev/null
+    done | sort -u
+  )
+  [ -n "$found" ] || return 0
+  n=$(grep -c . <<<"$found")
+  echo "these still name $1 (update them):"
+  head -n 30 <<<"$found" | sed 's/^/  /'
+  [ "$n" -le 30 ] || echo "  ... and $((n - 30)) more"
 }
 
 # --- acting on a whole group: push, pull, fetch, through `repos` ----------------
@@ -2254,7 +2343,7 @@ case $cmd in
     shift
     hosts_cmd "$@"
     ;;
-  add | remove | drop | new | publish | move)
+  add | remove | drop | new | publish | move | rename)
     shift
     "${cmd}_cmd" "$@"
     ;;
