@@ -1,13 +1,16 @@
-# group (see group.sh), as its own file so the module and the behaviour check
-# in checks/group.nix build the very same script. The store and the host name
-# the package was built with travel as GROUP_DEFAULT_STORE, GROUP_DEFAULT_STORE_FILE and
-# GROUP_DEFAULT_HOST; GROUP_STORE, GROUP_STORE_FILE and GROUP_HOST in the
-# environment override.
+# group (see group.sh), as its own file so the module and the behaviour checks
+# in checks/group.nix build the very same script. What the package was built
+# with travels as GROUP_DEFAULT_* (the store, the file in it, the host, the
+# `repos` to call, its root, and the places `move` searches for the old path);
+# the same names without DEFAULT_ in the environment override.
 {
   pkgs,
   store ? null,
   storeFile ? null,
   host ? null,
+  repos ? null,
+  reposRoot ? null,
+  mentions ? [],
 }:
 pkgs.writeShellApplication {
   name = "group";
@@ -15,6 +18,9 @@ pkgs.writeShellApplication {
   runtimeEnv =
     pkgs.lib.optionalAttrs (store != null) {GROUP_DEFAULT_STORE = store;}
     // pkgs.lib.optionalAttrs (storeFile != null) {GROUP_DEFAULT_STORE_FILE = storeFile;}
-    // pkgs.lib.optionalAttrs (host != null) {GROUP_DEFAULT_HOST = host;};
+    // pkgs.lib.optionalAttrs (host != null) {GROUP_DEFAULT_HOST = host;}
+    // pkgs.lib.optionalAttrs (repos != null) {GROUP_DEFAULT_REPOS = repos;}
+    // pkgs.lib.optionalAttrs (reposRoot != null) {GROUP_DEFAULT_REPOS_ROOT = reposRoot;}
+    // pkgs.lib.optionalAttrs (mentions != []) {GROUP_DEFAULT_MENTIONS = pkgs.lib.concatStringsSep "\n" mentions;};
   text = builtins.readFile ./group.sh;
 }

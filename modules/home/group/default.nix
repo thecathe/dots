@@ -53,11 +53,37 @@ in {
       '';
     };
 
+    mentions = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [];
+      example = lib.literalExpression ''
+        [
+          "''${config.home.homeDirectory}/Documents/git/thecathe/hosts"
+          "''${config.home.homeDirectory}/Documents/git/thecathe/devlog/registry.toml"
+        ]
+      '';
+      description = ''
+        Files and directories that name repositories by their place: after
+        `group move`, each line in them that still names the old place (its
+        path, or its `repos` ID) is listed, to be updated by hand.
+      '';
+    };
+
     package = lib.mkOption {
       type = lib.types.package;
       default = import ./package.nix {
         inherit pkgs;
-        inherit (cfg) store storeFile host;
+        inherit (cfg) store storeFile host mentions;
+        # References and group actions go through `repos` (where, --only):
+        # the one dots.repos installs, with its root, when it is on.
+        repos =
+          if config.dots.repos.enable or false
+          then lib.getExe config.dots.repos.package
+          else null;
+        reposRoot =
+          if config.dots.repos.enable or false
+          then config.dots.repos.root
+          else null;
       };
       defaultText = lib.literalMD "the `group` CLI built from group.sh";
       description = "The `group` CLI.";

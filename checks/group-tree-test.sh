@@ -1,0 +1,284 @@
+#!/usr/bin/env bash
+# Behaviour of group's tree verbs against real repositories: new, add (a clone
+# moved in with its worktree beside it, a url, a local-only clone, a reference,
+# an ordinary submodule kept from now on), remove, drop, move, publish (with a
+# stand-in for gh), and push/pull/fetch of a whole group through repos,
+# references included. Run by checks/group.nix (group, repos, git and jq on
+# PATH); run by hand the same way.
+set -u
+
+root=$(mktemp -d)
+trap 'rm -rf "$root"' EXIT
+export HOME=$root/home GIT_CONFIG_NOSYSTEM=1
+mkdir -p "$HOME"
+git config --global user.name tester
+git config --global user.email tester@example.invalid
+git config --global init.defaultBranch main
+git config --global protocol.file.allow always # local submodule URLs
+git config --global core.editor false
+
+fails=0
+ok() { printf 'ok    %s\n' "$1"; }
+bad() {
+  printf 'FAIL  %s\n' "$1"
+  fails=$((fails + 1))
+}
+# check NAME CONDITION...: conditions are joined by an argument '&&' (quoted:
+# an unquoted && ends check's own command), and every one must hold.
+check() {
+  local name=$1 held=1 a
+  local cond=()
+  shift
+  for a in "$@" '&&'; do
+    if [ "$a" = '&&' ]; then
+      if [ "${#cond[@]}" -gt 0 ] && ! "${cond[@]}"; then held=0; fi
+      cond=()
+    else
+      cond+=("$a")
+    fi
+  done
+  if [ "$held" -eq 1 ]; then ok "$name"; else bad "$name"; fi
+}
+not() { ! "$@"; }
+has() { grep -qx -- "$1" <<<"$out"; }    # has LINE: the last output ($out) has that line
+hasre() { grep -qE -- "$1" <<<"$out"; } # hasre REGEX: a line of it matches
+jqf() { jq -r "$1" <<<"$json"; }
+commit() { # commit DIR FILE CONTENT MESSAGE
+  printf '%s\n' "$3" >"$1/$2"
+  git -C "$1" add "$2"
+  git -C "$1" commit -q -m "$4"
+}
+R=$root/remotes
+mkdir -p "$R"
+remote() { # remote NAME: a bare remote with one commit
+  git init -q --bare "$R/$1.git"
+  git clone -q "$R/$1.git" "$root/seed-$1" 2>/dev/null
+  commit "$root/seed-$1" f "1" "one"
+  git -C "$root/seed-$1" push -q origin main
+}
+subject() { git -C "$1" log -1 --format=%s; }
+count() { git -C "$1" rev-list --count HEAD; }
+gm() { git -C "$1" config -f .gitmodules --get "$2" 2>/dev/null; }
+clean() { [ -z "$(git -C "$1" status --porcelain)" ]; }
+touched() { git -C "$1" diff-tree -r --name-only --no-commit-id --ignore-submodules=none HEAD~1 HEAD | paste -sd, -; }
+in_index() { git -C "$1" ls-files --stage -- "$2" | grep -q .; }
+# A stand-in for gh: `repo create OWNER/NAME --private|--public --source DIR
+# --remote origin` makes a bare repository and the remote; `api user` says o.
+mkdir -p "$root/bin"
+cat >"$root/bin/gh" <<EOF
+#!$(command -v bash)
+echo "\$*" >>"$root/gh.log"
+case \$1/\$2 in
+  api/user) echo o ;;
+  repo/create)
+    name=\${3#*/} src=\$6
+    git init -q --bare "$R/\$name.git" && git -C "\$src" remote add origin "$R/\$name.git"
+    ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$root/bin/gh"
+export GROUP_GH=$root/bin/gh
+
+# The root `repos` reads: <root>/o/<name>; every group of o's followed.
+G0=$root/git/o
+mkdir -p "$G0"
+export REPOS_ROOT=$root/git REPOS_NESTED_OWNERS='["o"]' REPOS_OWNERS='["o"]'
+for n in a b c w x; do remote "$n"; done
+for n in a b c; do git clone -q "$R/$n.git" "$G0/$n"; done
+git -C "$G0/c" worktree add -q -b wb "$G0/c-wb"
+git init -q "$G0/loner"
+commit "$G0/loner" f "1" "loner: one"
+
+# --- new
+out=$(group new "$G0/g")
+G=$G0/g
+check "new: an empty group, committed" [ $? -eq 0 ] '&&' [ -d "$G/.git" ] '&&' [ -f "$G/.gitmodules" ] '&&' [ -f "$G/README.md" ] '&&' \
+  [ "$(subject "$G")" = "feat: start the g group" ] '&&' clean "$G" '&&' [ "$(git -C "$G" symbolic-ref --short HEAD)" = main ]
+check "new: says what comes next" hasre "^next: group publish ~?.*/g makes its GitHub repository"
+out=$(group new "$G")
+check "new: again, a group already, nothing new" has "$G: a group already" '&&' [ "$(count "$G")" = 1 ]
+out=$(group new "$G0/a/sub" 2>&1)
+check "new: inside a repository that is not a group is refused" [ $? -eq 1 ] '&&' hasre "inside .*/a, which is not a group" '&&' [ ! -e "$G0/a/sub" ]
+cd "$G" || exit 1
+
+# --- add, dry run first
+out=$(group add -n "$G0/a")
+check "add -n: says what it would do" hasre "^would move .*/o/a to .*/o/g/a$" '&&' hasre "^would commit in .*: chore\(group\): add a$"
+check "add -n: ...and does nothing" [ -d "$G0/a/.git" ] '&&' [ ! -e "$G/a" ] '&&' [ "$(count "$G")" = 1 ] '&&' clean "$G"
+
+# --- add a clone from elsewhere: moved in, registered, committed, selected
+out=$(group add "$G0/a")
+check "add: moves the clone in, exit 0" [ $? -eq 0 ] '&&' [ ! -e "$G0/a" ] '&&' [ -d "$G/a/.git" ] '&&' \
+  [ "$(git -C "$G/a" symbolic-ref --short HEAD)" = main ]
+check "add: registered, kept like a clone, on its branch" [ "$(gm "$G" submodule.a.url)" = "$R/a.git" ] '&&' \
+  [ "$(gm "$G" submodule.a.ignore)" = all ] '&&' [ "$(gm "$G" submodule.a.update)" = none ] '&&' [ "$(gm "$G" submodule.a.branch)" = main ]
+check "add: one commit of .gitmodules and the member, and nothing left over" [ "$(subject "$G")" = "chore(group): add a" ] '&&' \
+  [ "$(touched "$G")" = ".gitmodules,a" ] '&&' clean "$G"
+check "add: selected here" [ "$(git -C "$G" config submodule.a.active)" = true ]
+out=$(group add "$G/a")
+check "add: again, a member already" has "a: a member already, kept like a clone" '&&' [ "$(count "$G")" = 2 ]
+
+# --- a clone with a worktree beside it: both come in, and still find each other
+out=$(group add "$G0/c")
+check "add: its worktree beside it comes along" [ -d "$G/c/.git" ] '&&' [ -f "$G/c-wb/.git" ] '&&' [ ! -e "$G0/c-wb" ] '&&' \
+  [ "$(git -C "$G/c-wb" symbolic-ref --short HEAD)" = wb ] '&&' \
+  [ "$(git -C "$G/c" worktree list --porcelain | awk '/^worktree / { print $2 }' | tail -n 1)" = "$G/c-wb" ]
+check "add: ...hidden in the group's info/exclude, so the group stays clean" grep -qx "/c-wb/" "$G/.git/info/exclude" '&&' clean "$G"
+
+# --- a url: cloned in
+out=$(group add "$R/b.git" b2)
+check "add url: cloned in place and registered" [ -d "$G/b2/.git" ] '&&' [ "$(gm "$G" submodule.b2.url)" = "$R/b.git" ] '&&' \
+  [ "$(subject "$G")" = "chore(group): add b2" ] '&&' clean "$G"
+
+# --- a clone with no remote: refused without --local, local-only with it
+out=$(group add "$G0/loner" 2>&1)
+check "add: a clone with no remote is refused, pointing at --local" [ $? -eq 1 ] '&&' hasre "has no remote: --local" '&&' [ -d "$G0/loner" ]
+out=$(group add --local "$G0/loner")
+check "add --local: moved in, a local-only entry, hidden, committed" [ -d "$G/loner/.git" ] '&&' [ "$(gm "$G" local.loner.path)" = loner ] '&&' \
+  grep -qx "/loner/" "$G/.gitignore" '&&' [ "$(subject "$G")" = "chore(group): add loner (local only)" ] '&&' \
+  [ "$(touched "$G")" = ".gitignore,.gitmodules" ] '&&' clean "$G" '&&' not in_index "$G" loner
+json=$(group --json)
+check "status: a local-only member" [ "$(jqf '.members[] | select(.name == "loner") | [.kind, .state, .head, .pin] | map(tostring) | join(",")')" = "local,here, local only,main,null" ]
+out=$(group select loner 2>&1)
+check "select: a local-only member is refused, said" [ $? -eq 1 ] '&&' hasre "loner is a local-only member"
+
+# --- an ordinary submodule, kept like a clone from now on
+git -C "$G" submodule add -q "$R/w.git" plain 2>/dev/null
+git -C "$G" commit -q -m "plain"
+check "keep: (git's own layout: absorbed)" [ -f "$G/plain/.git" ]
+out=$(group add plain)
+check "keep: an ordinary submodule is kept like a clone" [ "$(gm "$G" submodule.plain.ignore)" = all ] '&&' [ "$(gm "$G" submodule.plain.update)" = none ] '&&' \
+  [ "$(subject "$G")" = "chore(group): keep plain like a clone" ]
+check "keep: ...given its own .git, on its branch" [ -d "$G/plain/.git" ] '&&' [ "$(git -C "$G/plain" symbolic-ref --short HEAD)" = main ] '&&' \
+  [ -z "$(git -C "$G/plain" config --get core.worktree)" ] '&&' [ "$(git -C "$G/plain" rev-parse --show-toplevel)" = "$G/plain" ]
+
+# --- a reference, in another group
+group new "$G0/h" >/dev/null
+H=$G0/h
+out=$(group -C "$H" add --reference "$G0/b")
+check "reference: recorded by url, committed" [ "$(gm "$H" reference.b.url)" = "$R/b.git" ] '&&' \
+  [ "$(subject "$H")" = "chore(group): refer to b (remotes/b)" ] '&&' clean "$H"
+json=$(group -C "$H" --json)
+check "reference: status finds its clone here, through repos where" \
+  [ "$(jqf '.members[] | select(.name == "b") | [.kind, .key, .home, .present] | map(tostring) | join(",")')" = "reference,remotes/b,$G0/b,true" ]
+out=$(group -C "$H")
+check "reference: ...and the table says where" hasre "^  b +reference .*-> remotes/b at ~/|^  b +reference .*-> remotes/b at /"
+out=$(group -C "$H" add --reference "$G0/b")
+check "reference: again, already" has "$H: b already refers to remotes/b"
+out=$(group -C "$H" add --reference someone/thing)
+check "reference: OWNER/NAME is on GitHub" [ "$(gm "$H" reference.thing.url)" = "https://github.com/someone/thing" ]
+json=$(group -C "$H" --json)
+check "reference: one not cloned here says so" [ "$(jqf '.members[] | select(.name == "thing") | [.home, .state] | map(tostring) | join(",")')" = "null,reference, not here" ]
+out=$(group -C "$H" select b 2>&1)
+check "select: a reference is refused, said" [ $? -eq 1 ] '&&' hasre "b is a reference: select it in the group it lives in"
+out=$(group -C "$H" remove thing)
+check "remove: a reference" [ -z "$(gm "$H" reference.thing.url)" ] '&&' [ "$(subject "$H")" = "chore(group): stop referring to thing" ]
+
+# --- remove
+n=$(count "$G")
+out=$(group remove a 2>&1)
+check "remove: a member here needs --to or --drop" [ $? -eq 1 ] '&&' hasre "a is checked out here: --to DIR" '&&' [ "$(count "$G")" = "$n" ]
+out=$(group remove -n a --to "$G0/a")
+check "remove -n: says, does nothing" hasre "^would move .*/g/a to .*/o/a$" '&&' [ -d "$G/a/.git" ] '&&' [ "$(count "$G")" = "$n" ]
+out=$(group remove a --to "$G0/a")
+check "remove --to: the clone moves out, intact" [ -d "$G0/a/.git" ] '&&' [ ! -e "$G/a" ] '&&' [ "$(git -C "$G0/a" symbolic-ref --short HEAD)" = main ]
+check "remove --to: out of .gitmodules and the index, one commit" [ -z "$(gm "$G" submodule.a.url)" ] '&&' not in_index "$G" a '&&' \
+  [ "$(subject "$G")" = "chore(group): remove a" ] '&&' [ "$(touched "$G")" = ".gitmodules,a" ] '&&' clean "$G" '&&' \
+  [ -z "$(git -C "$G" config --get submodule.a.active)" ]
+commit "$G/b2" x "1" "b2: unpushed"
+out=$(group remove b2 --drop 2>&1)
+check "remove --drop: refused while something is on no remote" [ $? -eq 1 ] '&&' hasre "b2: not deleted: 1 commit\(s\) on no remote branch" '&&' [ -d "$G/b2/.git" ]
+git -C "$G/b2" push -q origin main
+out=$(group remove b2 --drop)
+check "remove --drop: deleted once all of it is on a remote" [ ! -e "$G/b2" ] '&&' [ -z "$(gm "$G" submodule.b2.url)" ] '&&' clean "$G"
+out=$(group remove loner --drop 2>&1)
+check "remove --drop: a local-only member is never deleted" [ $? -eq 1 ] '&&' hasre "local only: it is on no remote" '&&' [ -d "$G/loner/.git" ]
+out=$(group remove c --to "$G0/c")
+check "remove --to: its worktree goes back beside it, and the exclude line goes" [ -d "$G0/c/.git" ] '&&' [ -f "$G0/c-wb/.git" ] '&&' \
+  [ ! -e "$G/c-wb" ] '&&' [ "$(git -C "$G0/c-wb" symbolic-ref --short HEAD)" = wb ] '&&' not grep -qx "/c-wb/" "$G/.git/info/exclude" '&&' clean "$G"
+out=$(group remove nosuch 2>&1)
+check "remove: an unknown entry is exit 2" [ $? -eq 2 ]
+
+# --- move: in, between groups, out; a local-only one stays local-only
+printf 'the old place: %s\n' "$G0/a" >"$root/notes.txt"
+out=$(GROUP_MENTIONS=$root/notes.txt GROUP_REPOS_ROOT=$root/git group move -n "$G0/a" "$G/a")
+check "move -n: does nothing" [ -d "$G0/a/.git" ] '&&' [ ! -e "$G/a" ] '&&' hasre "^would move "
+out=$(GROUP_MENTIONS=$root/notes.txt GROUP_REPOS_ROOT=$root/git group move "$G0/a" "$G")
+check "move: into a group (DEST a directory: under it), a member" [ -d "$G/a/.git" ] '&&' [ "$(gm "$G" submodule.a.url)" = "$R/a.git" ] '&&' \
+  [ "$(subject "$G")" = "chore(group): add a" ] '&&' clean "$G"
+check "move: says the repos ID and what still names the old place" has "repos ID: o/a -> o/g/a" '&&' hasre "notes.txt:1:the old place: "
+gn=$(count "$G")
+hn=$(count "$H")
+out=$(group move "$G/a" "$H/a")
+check "move: between groups, one commit in each" [ -d "$H/a/.git" ] '&&' [ ! -e "$G/a" ] '&&' [ "$(count "$G")" = $((gn + 1)) ] '&&' \
+  [ "$(count "$H")" = $((hn + 1)) ] '&&' [ "$(subject "$G")" = "chore(group): remove a" ] '&&' [ "$(subject "$H")" = "chore(group): add a" ] '&&' \
+  clean "$G" '&&' clean "$H"
+out=$(group move "$G/loner" "$H/loner")
+check "move: a local-only member stays local-only" [ "$(gm "$H" local.loner.path)" = loner ] '&&' [ -z "$(gm "$G" local.loner.path)" ] '&&' \
+  grep -qx "/loner/" "$H/.gitignore" '&&' [ ! -e "$G/.gitignore" ] '&&' clean "$G" '&&' clean "$H"
+out=$(group move "$H/a" "$G0/a")
+check "move: out of every group" [ -d "$G0/a/.git" ] '&&' [ -z "$(gm "$H" submodule.a.url)" ] '&&' clean "$H"
+out=$(group move "$G0/c-wb" "$G" 2>&1)
+check "move: a worktree is refused" [ $? -eq 1 ] '&&' hasre "linked worktree"
+
+# --- new inside a group, then publish: a local-only member becomes a member
+out=$(group new "$G/sub")
+check "new in a group: a local-only member of it" [ "$(gm "$G" local.sub.path)" = sub ] '&&' clean "$G"
+out=$(group publish -n "$G/sub")
+check "publish -n: says, does nothing" hasre "^would create the GitHub repository o/sub \(private\)" '&&' [ ! -e "$R/sub.git" ]
+out=$(group publish "$G/sub")
+check "publish: private by default, the owner from gh, pushed" grep -q "repo create o/sub --private --source $G/sub --remote origin" "$root/gh.log" '&&' \
+  [ "$(git --git-dir="$R/sub.git" rev-parse main)" = "$(git -C "$G/sub" rev-parse HEAD)" ] '&&' \
+  [ "$(git -C "$G/sub" rev-parse --abbrev-ref '@{u}')" = origin/main ]
+check "publish: the local-only member is now a member" [ -z "$(gm "$G" local.sub.path)" ] '&&' [ "$(gm "$G" submodule.sub.url)" = "$R/sub.git" ] '&&' \
+  [ "$(subject "$G")" = "chore(group): sub is a member now (it has a remote)" ] '&&' clean "$G"
+out=$(group publish "$G/sub" 2>&1)
+check "publish: again, a remote already" [ $? -eq 1 ] '&&' hasre "has a remote already"
+
+# --- push, pull, fetch of a whole group, references included
+group publish "$G" >/dev/null
+group publish "$H" >/dev/null
+group -C "$H" add "$R/x.git" hw >/dev/null
+git -C "$H" push -q
+group add --reference "$H/hw" >/dev/null # g refers to hw, which lives in h
+group -C "$H" add --reference "$G" >/dev/null # and h to g
+group add --reference "$H" >/dev/null       # and g to h: a loop
+git -C "$G" push -q
+git -C "$H" push -q
+out=$(group push -n)
+check "push -n: the group, what is under it, the reference's clone and its group, deepest first" \
+  [ "$(grep -c '^  ' <<<"$out")" = 5 ] '&&' hasre "^  .*/g/plain$" '&&' hasre "^  .*/g/sub$" '&&' hasre "^  .*/h/hw$" '&&' \
+  hasre "^  .*/o/h$" '&&' [ "$(tail -n 2 <<<"$out" | grep -c '/o/[gh]$')" = 2 ]
+commit "$H/hw" y "1" "hw: new"
+out=$(REPOS_BUMP=true group push 2>&1)
+check "push: the reference's clone is pushed, and its group records it and is pushed" [ $? -eq 0 ] '&&' \
+  has "o/h/hw: main: pushed 1" '&&' hasre "^o/h: recorded hw at " '&&' \
+  [ "$(git --git-dir="$R/h.git" ls-tree main hw | awk '{ print $3 }')" = "$(git -C "$H/hw" rev-parse HEAD)" ]
+out=$(group fetch 2>&1)
+check "fetch: every one once" [ "$(grep -c ': fetched$' <<<"$out")" = 5 ]
+out=$(group -C "$H" pull 2>&1)
+check "pull: from the other group, the loop ends" [ $? -eq 0 ] '&&' hasre "^o/g: " '&&' hasre "^o/h/hw: "
+
+# --- drop
+out=$(group drop plain)
+check "drop: deselected, the checkout deleted (all of it on a remote)" [ "$(git -C "$G" config submodule.plain.active)" = false ] '&&' \
+  [ -d "$G/plain" ] '&&' [ -z "$(ls -A "$G/plain")" ] '&&' clean "$G"
+out=$(group drop loner 2>&1)
+check "drop: only a member with a remote" [ $? -eq 2 ] '&&' [ -d "$H/loner/.git" ]
+
+# --- a group that cannot take a commit is not changed
+git -C "$H" checkout -q --detach
+n=$(count "$H")
+out=$(group -C "$H" add --reference someone/else 2>&1)
+check "a group on no branch is not changed" [ $? -eq 1 ] '&&' hasre "not changed: it is on no branch" '&&' [ "$(count "$H")" = "$n" ] '&&' \
+  [ -z "$(gm "$H" reference.else.url)" ]
+git -C "$H" switch -q main
+
+echo
+if [ "$fails" -eq 0 ]; then
+  echo "all checks passed"
+else
+  echo "$fails check(s) failed"
+  exit 1
+fi

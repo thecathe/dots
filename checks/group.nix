@@ -1,13 +1,24 @@
-# group's behaviour against real git repositories in a throwaway directory: a
-# group with members, one a group itself, the selection git's own way
+# group's behaviour against real git repositories in a throwaway directory. It
+# builds the same script the module installs.
+#
+# group: a group with members, one a group itself, the selection git's own way
 # (submodule.<name>.active, the submodule.active pathspecs, a recorded url),
-# clone in place, the refusals. It builds the same script the module installs.
+# clone in place, the store, pins, the refusals.
+#
+# group-tree: the verbs that change the tree (new, add, remove, drop, move,
+# publish, with a stand-in for gh) and the whole-group push, pull and fetch
+# through `repos` (built from the same tree), references included.
 {inputs}: let
   pkgs = inputs.nixpkgs.legacyPackages.x86_64-linux;
   group = import ../modules/home/group/package.nix {inherit pkgs;};
+  repos = import ../modules/home/repos/package.nix {inherit pkgs;};
 in {
   group = pkgs.runCommand "group-behaviour" {nativeBuildInputs = [group pkgs.git pkgs.jq];} ''
     bash ${./group-test.sh}
+    touch $out
+  '';
+  group-tree = pkgs.runCommand "group-tree-behaviour" {nativeBuildInputs = [group repos pkgs.git pkgs.jq];} ''
+    bash ${./group-tree-test.sh}
     touch $out
   '';
 }

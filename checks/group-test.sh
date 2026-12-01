@@ -361,14 +361,14 @@ git -C "$hstore" merge -q side >/dev/null 2>&1
 n=$(git -C "$hstore" rev-list --count HEAD)
 out=$(GROUP_HOST=alpha group -C "$root/h1" deselect b 2>&1)
 check "store file: mid-merge, written but not committed, and said" [ $? -eq 0 ] '&&' \
-  hasre "in the middle of an operation \(MERGE_HEAD\): alpha/groups.conf is written, not committed" '&&' \
+  hasre "it is in the middle of an operation \(MERGE_HEAD\): alpha/groups.conf is written, not committed" '&&' \
   [ "$(git -C "$hstore" rev-list --count HEAD)" = "$n" ] '&&' \
   [ -z "$(git config -f "$hstore/alpha/groups.conf" --get-all "group.$key.carry")" ]
 git -C "$hstore" checkout -q -- alpha/groups.conf
 git -C "$hstore" merge --abort
 git -C "$hstore" checkout -q --detach
 out=$(GROUP_HOST=alpha group -C "$root/h1" deselect b 2>&1)
-check "store file: on no branch, written but not committed, and said" hasre "is on no branch: alpha/groups.conf is written, not committed" '&&' \
+check "store file: on no branch, written but not committed, and said" hasre "it is on no branch: alpha/groups.conf is written, not committed" '&&' \
   [ "$(git -C "$hstore" rev-list --count HEAD)" = "$n" ]
 git -C "$hstore" checkout -q -- alpha/groups.conf
 git -C "$hstore" switch -q main
