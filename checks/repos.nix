@@ -14,10 +14,18 @@
 #
 # repos-nested-owners-option: `nestedOwners` likewise, with a submodule that
 # only the owner's being named makes appear.
+#
+# repos-bump-option: `bump` likewise: a push with the package built with it
+# makes a group record its kept member's pushed head, and pushes that.
 {inputs}: let
   pkgs = inputs.nixpkgs.legacyPackages.x86_64-linux;
   withNestedOwners = import ../modules/home/repos/package.nix {
     inherit pkgs;
+    nestedOwners = ["q"];
+  };
+  withBump = import ../modules/home/repos/package.nix {
+    inherit pkgs;
+    bump = true;
     nestedOwners = ["q"];
   };
   withExtra = import ../modules/home/repos/package.nix {
@@ -91,6 +99,42 @@ in {
     if [ "$got" != "$want" ]; then
       echo "listed: $got" >&2
       echo "wanted: $want (the submodule of the owner the package was built with, not the other's)" >&2
+      exit 1
+    fi
+    touch $out
+  '';
+
+  repos-bump-option = pkgs.runCommand "repos-bump-option" {nativeBuildInputs = [withBump pkgs.git pkgs.jq];} ''
+    export HOME=$TMPDIR
+    git config --global protocol.file.allow always
+    git config --global user.name tester
+    git config --global user.email tester@example.invalid
+    git config --global init.defaultBranch main
+    for p in leaf top; do
+      git init -q --bare $p.git
+      git clone -q $p.git seed-$p 2>/dev/null
+      echo 1 >seed-$p/f
+      git -C seed-$p add f
+      git -C seed-$p commit -q -m one
+      git -C seed-$p push -q origin main
+    done
+    mkdir -p g/q
+    git clone -q top.git g/q/top
+    git clone -q leaf.git g/q/top/leaf
+    git -C g/q/top submodule add -q "$PWD/leaf.git" leaf
+    git -C g/q/top config -f .gitmodules submodule.leaf.ignore all
+    git -C g/q/top config -f .gitmodules submodule.leaf.update none
+    git -C g/q/top add .gitmodules
+    git -C g/q/top commit -q -m members
+    git -C g/q/top push -q origin main
+    echo 2 >g/q/top/leaf/f
+    git -C g/q/top/leaf commit -q -a -m two
+    REPOS_ROOT=$PWD/g repos push q/top
+    want=$(git -C g/q/top/leaf rev-parse HEAD)
+    got=$(git --git-dir=top.git ls-tree main -- leaf | awk '{ print $3 }')
+    if [ "$got" != "$want" ]; then
+      echo "top's remote records leaf at $got" >&2
+      echo "wanted: $want (a push with the bump the package was built with)" >&2
       exit 1
     fi
     touch $out

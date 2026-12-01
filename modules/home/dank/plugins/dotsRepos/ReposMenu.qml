@@ -168,7 +168,12 @@ PluginComponent {
     // `repos push` prints "ID: BRANCH: pushed N" (or "merged R/B, pushed N") per
     // branch it pushed, "ID: BRANCH: ...not pushed: why" per branch it could not,
     // and per repository "ID: not pushed: why" (the fetch failed), "ID: nothing to
-    // push" or "ID: no remote". Exit 3 when any was not pushed.
+    // push" or "ID: no remote". Exit 3 when any was not pushed. With `bump` on,
+    // also "ID: recorded PATH at C" (a group recorded a member's pushed head) and
+    // "ID: PATH: not recorded: why": a refusal (exit 3) only when the member's
+    // head does not follow the recorded commit or the commit failed; "its head is
+    // not on a remote yet" and "it is not on a branch" are the normal state of
+    // unpushed work, and "ID: not bumped: why" (mid-merge) likewise.
     function parsePush(stdout) {
         const out = { pushed: 0, refused: {} };
         for (const line of (stdout || "").split("\n")) {
@@ -178,9 +183,14 @@ PluginComponent {
             const id = line.slice(0, at);
             const what = line.slice(at + 2);
             const no = what.indexOf("not pushed: ");
+            const nr = what.indexOf(": not recorded: ");
             if (no >= 0) {
                 const branch = what.startsWith("not pushed: ") ? "" : what.slice(0, what.indexOf(": ") + 2);
                 (out.refused[id] = out.refused[id] || []).push(branch + what.slice(no + "not pushed: ".length));
+            } else if (nr >= 0) {
+                const why = what.slice(nr + ": not recorded: ".length);
+                if (why !== "its head is not on a remote yet" && why !== "it is not on a branch")
+                    (out.refused[id] = out.refused[id] || []).push(what.slice(0, nr) + ": not recorded: " + why);
             } else if (/pushed [0-9]+$/.test(what))
                 out.pushed += 1;
         }

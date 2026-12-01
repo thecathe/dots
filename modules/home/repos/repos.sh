@@ -8,7 +8,9 @@
 #   repos --json                 the same as JSON ({root, generated, repos: [...]})
 #   repos fetch [ID...]          git fetch --prune in the named repositories (all when none)
 #   repos pull [ID...]           fast-forward each checked-out branch from its upstream (all when none)
-#   repos push [ID...]           push every branch ahead of its upstream, merging cleanly first when diverged
+#   repos push [--bump|--no-bump] [ID...]
+#                                push every branch ahead of its upstream, merging cleanly first when diverged
+#   repos bump [--dry-run] [ID...] record in each group the pushed head of each member kept like a clone
 #   repos branch-delete ID NAME  delete a local branch, only if it is merged (git branch -d)
 #   repos worktree-remove ID DIR remove a linked worktree, only if it is clean (git worktree remove)
 #   repos worktree-prune ID      forget worktrees whose directory is gone
@@ -41,6 +43,31 @@
 # the owner of the superproject's ID, not by where each submodule points, so a
 # submodule of someone else's repository inside one of those is counted too.
 #
+# Pins of members kept like clones (`repos bump`, and `repos push` when `bump`
+# is on). A group is a repository whose members are submodules kept like
+# ordinary clones: `ignore = all` and `update = none` in its `.gitmodules`
+# (the `group` CLI's layout). git shows no change when such a member moves on,
+# so the commit the group records for it (its pin) stays where it was until
+# something records the new one. `bump` does that, one commit per member
+# ("chore: bump PATH to ABC1234", a commit of that path only, so whatever else
+# is staged or changed in the group stays as it was), for each direct member
+# that is checked out, on a branch, whose head is on a remote (an unpushed
+# head is left for a later run), and whose head follows the recorded commit
+# (never backwards: a head that does not is refused). It never fetches and
+# never pushes. A group on no branch, or in the middle of a merge or a rebase,
+# is skipped. Other submodules (a pin git shows as changed, committed with
+# the owner's own work) are never touched.
+#
+# `repos bump` alone records one level: a group's own bump commit is not on a
+# remote yet, so the group above it cannot record it. `repos push` with
+# `bump` on does it all: it takes every repository after everything nested
+# under it, so a member is pushed, then its group records it (after the
+# group's fetch) and is pushed, then the group above records that, and so on
+# outward. Lines: "ID: recorded PATH at ABC1234", "ID: would record PATH at
+# ABC1234" (dry run), "ID: PATH: not recorded: why", "ID: not bumped: why".
+# Only "its head does not follow the recorded commit" (and a failed commit)
+# counts as refused (exit 3); the others are the normal state of unpushed work.
+#
 # Per repository: the branch (or the detached commit), the integration branch
 # (REPOS_INTEGRATION, a JSON map of ID to branch; else main, else master, else
 # the current branch), the upstream and how far ahead and behind it HEAD is,
@@ -69,14 +96,17 @@
 # `exclude` can name a nested repository too.
 #
 # Configuration: REPOS_CONFIG names a JSON file {root, integration, exclude,
-# owners, nested, nestedOwners, extra} (written by package.nix from the
+# owners, nested, nestedOwners, extra, bump} (written by package.nix from the
 # dots.repos options); REPOS_ROOT, REPOS_INTEGRATION and REPOS_EXTRA (JSON
 # maps), REPOS_EXCLUDE, REPOS_OWNERS, REPOS_NESTED and REPOS_NESTED_OWNERS (JSON
-# lists) override its fields. Without either, the root is ~/Documents/git.
+# lists) and REPOS_BUMP (true or false) override its fields, and `push
+# --bump`/`--no-bump` overrides both. Without either, the root is
+# ~/Documents/git and a push does not bump.
 #
 # Exit codes: 0 done, 2 a repository or branch was not found, 3 git refused
 # (unmerged branch, dirty worktree, failed fetch, a pull that could not
-# fast-forward, a push that was refused), 64 bad usage.
+# fast-forward, a push that was refused, a member whose head does not follow
+# its recorded commit), 64 bad usage.
 
 # writeShellApplication turns errexit and pipefail on; this script checks every
 # git call itself (a repository in an odd state must still be listed), so off.
@@ -101,6 +131,7 @@ exclude=${REPOS_EXCLUDE:-$(conf '.exclude' '[]')}
 owners=${REPOS_OWNERS:-$(conf '.owners' '[]')}
 nested=${REPOS_NESTED:-$(conf '.nested' '[]')}
 nested_owners=${REPOS_NESTED_OWNERS:-$(conf '.nestedOwners' '[]')}
+bump=${REPOS_BUMP:-$(conf '.bump' 'false')}
 # ID -> directory of the extra repositories, a trailing slash dropped.
 extra=$(jq -c 'map_values(rtrimstr("/"))' <<<"${REPOS_EXTRA:-$(conf '.extra' '{}')}")
 
@@ -110,7 +141,10 @@ usage: repos                        one line per repository
        repos --json                 the same as JSON
        repos fetch [ID...]          git fetch --prune (all repositories when none named)
        repos pull [ID...]           git pull --ff-only (all repositories when none named)
-       repos push [ID...]           push each branch ahead of its upstream (merging first only when clean)
+       repos push [--bump|--no-bump] [ID...]
+                                    push each branch ahead of its upstream (merging first only when clean);
+                                    with bump, each group records its members' pushed heads on the way
+       repos bump [--dry-run] [ID...] record in each group the pushed head of each member kept like a clone
        repos branch-delete ID NAME  delete a merged local branch
        repos worktree-remove ID DIR remove a clean linked worktree
        repos worktree-prune ID      forget worktrees whose directory is gone
@@ -275,6 +309,80 @@ children_first() {
     i=$j
   done
   dirs=("${ordered[@]}")
+}
+
+# kept_members DIR: "name<TAB>path" of each direct member of the repository at
+# DIR that is kept like an ordinary clone (`ignore = all` and `update = none`
+# in its .gitmodules) and checked out here.
+kept_members() {
+  local d=$1 name path
+  [ -f "$d/.gitmodules" ] || return 0
+  while IFS=$'\t' read -r name path; do
+    [ "$(git -C "$d" config -f .gitmodules --get "submodule.$name.ignore")" = all ] || continue
+    [ "$(git -C "$d" config -f .gitmodules --get "submodule.$name.update")" = none ] || continue
+    [ -e "$d/$path/.git" ] && printf '%s\t%s\n' "$name" "$path"
+  done < <(git -C "$d" config -f .gitmodules --get-regexp '^submodule\..*\.path$' 2>/dev/null |
+    sed -E 's/^submodule\.(.*)\.path (.*)$/\1\t\2/')
+}
+
+# bump_group DIR ID DRY: record in the repository at DIR (listed as ID) the
+# head of each kept member that has moved on, one path-limited commit per
+# member (see the header); with DRY true only say what it would record. Sets
+# bump_refused=1 when a member's head does not follow its recorded commit, or
+# a commit failed. Never fetches, never pushes.
+bump_group() {
+  local d=$1 id=$2 dry=$3 name path rec head p why="" out
+  local todo=()
+  while IFS=$'\t' read -r name path; do
+    rec=$(git -C "$d" ls-tree HEAD -- "$path" 2>/dev/null | awk '$2 == "commit" { print $3 }')
+    [ -n "$rec" ] || continue # not recorded in a commit yet
+    head=$(git -C "$d/$path" rev-parse -q --verify HEAD) || continue
+    [ "$head" != "$rec" ] || continue
+    if ! git -C "$d/$path" symbolic-ref -q HEAD >/dev/null; then
+      echo "$id: $path: not recorded: it is not on a branch"
+      continue
+    fi
+    if [ -z "$(git -C "$d/$path" branch -r --contains HEAD 2>/dev/null)" ]; then
+      echo "$id: $path: not recorded: its head is not on a remote yet"
+      continue
+    fi
+    if ! git -C "$d/$path" merge-base --is-ancestor "$rec" HEAD 2>/dev/null; then
+      echo "$id: $path: not recorded: its head does not follow the recorded commit"
+      bump_refused=1
+      continue
+    fi
+    todo+=("$path")
+  done < <(kept_members "$d")
+  [ "${#todo[@]}" -gt 0 ] || return 0
+  if ! git -C "$d" symbolic-ref -q HEAD >/dev/null; then
+    why="it is not on a branch"
+  else
+    for p in MERGE_HEAD rebase-merge rebase-apply CHERRY_PICK_HEAD REVERT_HEAD; do
+      [ -e "$(git -C "$d" rev-parse --path-format=absolute --git-path "$p")" ] || continue
+      case $p in
+        MERGE_HEAD) why="it is in the middle of a merge" ;;
+        rebase-*) why="it is in the middle of a rebase" ;;
+        CHERRY_PICK_HEAD) why="it is in the middle of a cherry-pick" ;;
+        REVERT_HEAD) why="it is in the middle of a revert" ;;
+      esac
+      break
+    done
+  fi
+  if [ -n "$why" ]; then
+    echo "$id: not bumped: $why"
+    return 0
+  fi
+  for path in "${todo[@]}"; do
+    head=$(git -C "$d/$path" rev-parse --short HEAD)
+    if [ "$dry" = true ]; then
+      echo "$id: would record $path at $head"
+    elif out=$(git -C "$d" commit -q -m "chore: bump $path to $head" -- "$path" 2>&1); then
+      echo "$id: recorded $path at $head"
+    else
+      echo "$id: $path: not recorded: $(grep -m 1 . <<<"$out")"
+      bump_refused=1
+    fi
+  done
 }
 
 # Every listed repository directory: those under the root, then the extra ones
@@ -587,7 +695,21 @@ case $cmd in
     # remote never gets a pin it cannot resolve. A clone set to
     # `push.recurseSubmodules=on-demand` keeps that instead: git then pushes
     # the submodule itself first, and refuses the same way if it cannot.
+    #
+    # With `bump` on (see the header), each repository first records the
+    # members kept like clones that were pushed earlier in the same loop, and
+    # that bump commit is then pushed with the rest.
     shift
+    while [ $# -gt 0 ]; do
+      case $1 in
+        --bump) bump=true ;;
+        --no-bump) bump=false ;;
+        --) shift && break ;;
+        -*) usage ;;
+        *) break ;;
+      esac
+      shift
+    done
     refused=0
     chosen_dirs "$@"
     children_first
@@ -609,6 +731,13 @@ case $cmd in
         echo "$id: not pushed: fetch failed: $(first_error "$out")"
         refused=1
         continue
+      fi
+      # After the fetch, so that what is to be pushed is worked out with the
+      # bump commits in it.
+      if [ "$bump" = true ]; then
+        bump_refused=0
+        bump_group "$dir" "$id" false
+        [ "$bump_refused" -eq 0 ] || refused=1
       fi
       any=0
       recurse=()
@@ -694,6 +823,27 @@ case $cmd in
       [ "$any" -eq 1 ] || echo "$id: nothing to push"
     done
     [ "$refused" -eq 0 ] || exit 3
+    ;;
+  bump)
+    # See the header: one level of recording per group, children first.
+    shift
+    dry=false
+    while [ $# -gt 0 ]; do
+      case $1 in
+        -n | --dry-run) dry=true ;;
+        --) shift && break ;;
+        -*) usage ;;
+        *) break ;;
+      esac
+      shift
+    done
+    bump_refused=0
+    chosen_dirs "$@"
+    children_first
+    for dir in "${dirs[@]}"; do
+      bump_group "$dir" "$(repo_id "$dir")" "$dry"
+    done
+    [ "$bump_refused" -eq 0 ] || exit 3
     ;;
   branch-delete)
     [ $# -eq 3 ] || usage

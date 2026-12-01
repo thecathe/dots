@@ -107,11 +107,29 @@ in {
       '';
     };
 
+    bump = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      example = true;
+      description = ''
+        Whether `repos push` makes each group record the pushed heads of its
+        members kept like clones (`ignore = all` and `update = none` in its
+        `.gitmodules`, the `group` CLI's layout), whose new commits git does not
+        show. Each such member is pushed first, then its group commits the new
+        head (one `chore: bump PATH to ABC1234` commit of that path only) and is
+        pushed, and so on outward, so a group's record never lags behind what
+        its members have pushed. Only a head that is on a remote and follows the
+        recorded commit is recorded; other submodules are never touched.
+        `repos push --bump`/`--no-bump` overrides this for one run, and `repos
+        bump` records one level without pushing whatever this says.
+      '';
+    };
+
     package = lib.mkOption {
       type = lib.types.package;
       default = import ./package.nix {
         inherit pkgs;
-        inherit (cfg) root exclude owners nested nestedOwners extra;
+        inherit (cfg) root exclude owners nested nestedOwners extra bump;
         integration = cfg.integrationBranch;
       };
       defaultText = lib.literalMD "the `repos` CLI built from the options above";
