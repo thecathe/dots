@@ -356,6 +356,7 @@ store_repath() {
 }
 
 # shown PATH: a path as the store keeps it (under $HOME, else absolute), shown.
+# shellcheck disable=SC2088 # a ~ shown, not expanded
 shown() { case $1 in /*) printf '%s\n' "$1" ;; *) printf '~/%s\n' "$1" ;; esac; }
 
 # store_sections FILE: the key of each group section in FILE, once each.
@@ -2052,7 +2053,7 @@ doctor_members() {
 # Claude Code's project folders: the directory each was kept for, as the
 # newest session in it recorded (the folder's own name is lossy: every
 # character but a letter or a digit becomes -).
-claude_name() { sed 's/[^A-Za-z0-9]/-/g' <<<"$1"; }
+claude_name() { printf '%s\n' "${1//[^A-Za-z0-9]/-}"; }
 doctor_claude() {
   local f s cwd c hint to
   [ -d "$claude_dir/projects" ] || return 0
@@ -2107,7 +2108,10 @@ missing_repo() {
 }
 doctor_mentions() {
   [ -n "$mention_places" ] || return 0
-  local file line text p dir k url c root_rel pat
+  local file line text p dir k url c root_rel pat idpat
+  # A repos ID of three parts or more, in backquotes (matched literally).
+  # shellcheck disable=SC2016
+  idpat='`[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+`'
   root_rel=${repos_root#"$HOME"/}
   # A path under the repos root, in each spelling of the home directory.
   # shellcheck disable=SC2016
@@ -2116,6 +2120,7 @@ doctor_mentions() {
     grep -Iq . "$file" 2>/dev/null || continue # text only
     while IFS=: read -r line text; do
       p=$text
+      # shellcheck disable=SC2016,SC2088 # the spellings, matched literally
       case $p in
         "$HOME"/*) ;;
         '~/'*) p=$HOME/${p#'~/'} ;;
@@ -2141,7 +2146,7 @@ doctor_mentions() {
       k=${text//\`/}
       [ -d "$repos_root/${k%%/*}" ] || continue
       [ -e "$repos_root/$k" ] || finding mention "$(tilde "$file"):$line" "the repos ID $k names no repository here"
-    done < <(grep -n -o -E '`[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+`' "$file" 2>/dev/null | sort -u)
+    done < <(grep -n -o -E "$idpat" "$file" 2>/dev/null | sort -u)
     case $file in
       *.code-workspace)
         # A workspace's folders, relative to the file (VS Code's own way).
