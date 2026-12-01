@@ -309,6 +309,37 @@ store_note_choice() {
   fi
 }
 
+# store_rekey OLD NEW: rename this host's section for the group keyed OLD to
+# NEW, and those of the groups under it keyed by their path (OLD/...) to
+# NEW/..., and commit. A group without a remote is keyed by its path, which a
+# move changes, and `publish` gives it a remote, which changes its key.
+store_rekey() {
+  store_on || return 0
+  local old=$1 new=$2 f s n changed=false
+  [ "$old" != "$new" ] || return 0
+  f=$(store_path)
+  [ -f "$f" ] || return 0
+  while IFS= read -r s; do
+    case $s in
+      "$old") n=$new ;;
+      "$old"/*)
+        # Only a path key has groups under it keyed by it (a move); a publish
+        # changes the published group's key alone.
+        case $old/$new in path:*/path:*) ;; *) continue ;; esac
+        n=$new${s#"$old"}
+        ;;
+      *) continue ;;
+    esac
+    if [ "$dry" = true ]; then
+      echo "would rename the store's section $s to $n"
+    elif git config -f "$f" --rename-section "group.$s" "group.$n"; then
+      echo "store: $s is $n now"
+      changed=true
+    fi
+  done < <(git config -f "$f" --get-regexp '^group\..*\.carry$' 2>/dev/null | sed -E 's/^group\.(.*)\.carry .*$/\1/' | sort -u)
+  [ "$changed" = false ] || store_commit "chore(groups): $host: $old is $new now"
+}
+
 # store_apply GROUPDIR PREFIX: when this host's file has a section for the
 # group, make git's selection what it says: the members it lists are selected,
 # the others are not (the file wins). Says each change, and any name it lists
@@ -369,10 +400,25 @@ group_store_json() {
 # resolve_dir DIR: the directory of the group to work on: DIR, or the
 # repository the shell is in.
 top=""
+# With `exact` (the verbs that change a group), DIR has to be the group's own
+# directory: a plain folder inside a group is not taken to mean the group
+# around it.
 resolve_top() {
   local d=${1:-.}
   top=$(git -C "$d" rev-parse --show-toplevel 2>/dev/null) || die 2 "$d is not in a git repository"
   [ -f "$top/.gitmodules" ] || die 2 "$top has no .gitmodules: it is not a group"
+  if [ "${2:-}" = exact ] && [ "$(realpath -- "$d")" != "$top" ]; then
+    die 2 "$(tilde "$(realpath -- "$d")") is a folder in the group $(tilde "$top"), not a group: give a group's own directory (group new --adopt makes the folder one)"
+  fi
+}
+
+# in_way PATH: whether something is at PATH that a repository moved or cloned
+# there would clobber: a file, or a directory with any file in it. A directory
+# of empty directories (what is left after moving its contents away) is not.
+in_way() {
+  [ -e "$1" ] || return 1
+  [ -d "$1" ] || return 0
+  [ -n "$(find "$1" -mindepth 1 ! -type d -print -quit 2>/dev/null)" ]
 }
 
 # remote_url GROUPDIR URL: URL as git would fetch it: one relative to the group
@@ -980,6 +1026,10 @@ move_clone() {
   sdir=$(dirname "$src") ddir=$(dirname "$dest") base=$(basename "$src")
   mapfile -t wts < <(git -C "$src" worktree list --porcelain 2>/dev/null | awk '/^worktree / { print substr($0, 10) }' | tail -n +2)
   [ "$dry" = true ] || mkdir -p -- "$ddir" || return 1
+  # Empty folders left at DEST (see in_way) go, so that it can take the clone.
+  if [ -d "$dest" ] && [ -n "$(ls -A "$dest")" ]; then
+    act "remove the empty folders in $(tilde "$dest")" find "$dest" -mindepth 1 -depth -type d -empty -delete || return 1
+  fi
   act "move $(tilde "$src") to $(tilde "$dest")" mv -T -- "$src" "$dest" || return 1
   for wt in "${wts[@]}"; do
     [ -n "$wt" ] || continue
@@ -1185,7 +1235,7 @@ add_cmd() {
   done
   [ -n "$src" ] || usage
   case $path in /* | *..* | .) die 64 "$path: give a plain path inside the group" ;; esac
-  resolve_top "$start"
+  resolve_top "$start" exact
   guard "$top"
   if [ "$kind" = reference ]; then
     add_reference "$top" "$src" "$name"
@@ -1266,13 +1316,18 @@ add_member() {
     fi
   else
     [ "$kind" = member ] || die 1 "--local takes a clone on this machine: $src is not one"
+    # Not an entry, not a clone: only a url is left, and a bare name is not one.
+    case $src in
+      *://* | *@*:* | /* | ./* | ../* | *.git) ;;
+      *) die 2 "$(tilde "$gd") has no entry called $src, and it is no clone or url (a url looks like https://... or git@host:...)" ;;
+    esac
     url=$src
     [ -n "$path" ] || path=$(basename "${url%/}" .git)
   fi
   [ -n "$name" ] || name=$path
   taken "$gd" "$name" "$path"
   local target=$gd/$path
-  if [ "$dir" != "$target" ] && [ -e "$target" ] && { [ ! -d "$target" ] || [ -n "$(ls -A "$target")" ]; }; then
+  if [ "$dir" != "$target" ] && in_way "$target"; then
     die 1 "$(tilde "$target") is in the way"
   fi
   if [ -n "$dir" ] && [ "$dir" != "$target" ]; then
@@ -1310,7 +1365,7 @@ remove_cmd() {
   done
   [ -n "$arg" ] || usage
   [ -z "$to" ] || [ "$drop" = false ] || usage
-  resolve_top "$start"
+  resolve_top "$start" exact
   find_member "$top" "$arg"
   r=$?
   if [ "$r" -ne 0 ]; then
@@ -1326,7 +1381,7 @@ remove_cmd() {
 # with its worktrees beside it, which the group's info/exclude then forgets.
 move_out() {
   local gd=$1 path=$2 dest=$3 wt
-  if [ -e "$dest" ] && { [ ! -d "$dest" ] || [ -n "$(ls -A "$dest")" ]; }; then
+  if in_way "$dest"; then
     die 1 "$(tilde "$dest") is in the way"
   fi
   case $dest in "$gd/$path"/*) die 1 "cannot move $(tilde "$gd/$path") into itself" ;; esac
@@ -1407,7 +1462,7 @@ drop_cmd() {
     shift
   done
   [ ${#args[@]} -gt 0 ] || usage
-  resolve_top "$start"
+  resolve_top "$start" exact
   for arg in "${args[@]}"; do
     find_member "$top" "$arg"
     r=$?
@@ -1576,6 +1631,8 @@ publish_cmd() {
     echo "$(tilde "$dir"): published already"
   else
     branch=$(git -C "$dir" symbolic-ref --short -q HEAD) || die 1 "$(tilde "$dir") is on no branch"
+    local oldkey
+    oldkey=$(group_key "$dir")
     [ -n "$name" ] || name=$(basename "$dir")
     if [ -z "$owner" ] && [ -n "$pgd" ]; then
       purl=$(git -C "$pgd" config --get remote.origin.url 2>/dev/null || true)
@@ -1587,6 +1644,12 @@ publish_cmd() {
     act "create the GitHub repository $owner/$name (${vis#--}), as the remote origin" \
       "${GROUP_GH:-gh}" repo create "$owner/$name" "$vis" --source "$dir" --remote origin || exit 1
     act "push $branch to it" git -C "$dir" push -q -u origin "$branch" || exit 1
+    # Its key in the store was its path; with a remote it is OWNER/NAME.
+    if [ "$dry" = true ]; then
+      store_rekey "$oldkey" "$owner/$name"
+    else
+      store_rekey "$oldkey" "$(group_key "$dir")"
+    fi
   fi
   if [ "$kind" = local ]; then
     guard "$pgd"
@@ -1638,10 +1701,10 @@ move_cmd() {
   [ "$(git -C "$src" rev-parse --show-toplevel)" = "$src" ] || die 2 "$(tilde "$src") is not the top of a repository"
   [ "$(repo_kind "$src")" != worktree ] || die 1 "$(tilde "$src") is a linked worktree: move the repository it belongs to"
   dest=$(realpath -m -- "$dest")
-  if [ -d "$dest" ] && [ -n "$(ls -A "$dest")" ]; then dest=$dest/$(basename "$src"); fi
+  if [ -d "$dest" ] && in_way "$dest"; then dest=$dest/$(basename "$src"); fi
   [ "$dest" != "$src" ] || die 1 "it is there already"
   case $dest in "$src"/*) die 1 "cannot move $(tilde "$src") into itself" ;; esac
-  if [ -e "$dest" ] && { [ ! -d "$dest" ] || [ -n "$(ls -A "$dest")" ]; }; then die 1 "$(tilde "$dest") is in the way"; fi
+  if in_way "$dest"; then die 1 "$(tilde "$dest") is in the way"; fi
   if r=$(container "$src"); then
     IFS=$'\t' read -r okind ogd oname opath <<<"$r"
     guard "$ogd"
@@ -1668,6 +1731,9 @@ move_cmd() {
       register_member "$ng" "$name" "$name" "$url" "$branch" || exit 1
     fi
   fi
+  # A group with no remote is keyed in the store by its path, and so are those
+  # under it: their sections follow the move.
+  store_rekey "path:${src#"$HOME"/}" "path:${dest#"$HOME"/}"
   mentions "$src" "$dest"
 }
 

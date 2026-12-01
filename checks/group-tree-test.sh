@@ -296,6 +296,44 @@ check "new --adopt inside a group: a local-only member of it, with its own clone
 out=$(group new "$G0/a" 2>&1)
 check "new: a repository that is not a group is refused" [ $? -eq 1 ] '&&' hasre "is a repository that is not a group"
 
+# --- the slips of a first real use: a folder for a group, a name for a url, a
+# destination holding only empty folders, and store keys that are paths
+mkdir -p "$G/folder"
+out=$(group -C "$G/folder" add plain 2>&1)
+check "a folder inside a group is not taken for the group" [ $? -eq 2 ] '&&' hasre "is a folder in the group .*, not a group" '&&' [ ! -e "$G/folder/plain" ]
+out=$(group add nosuchthing 2>&1)
+check "add: a bare name that is no entry, clone or url is refused, nothing cloned" [ $? -eq 2 ] '&&' \
+  hasre "has no entry called nosuchthing, and it is no clone or url" '&&' [ ! -e "$G/nosuchthing" ]
+mkdir -p "$G0/hollow/left/over"
+git clone -q "$R/a.git" "$G0/a2"
+out=$(group move "$G0/a2" "$G0/hollow")
+check "move: a destination of empty folders is taken as empty, not moved under" [ -d "$G0/hollow/.git" ] '&&' [ ! -e "$G0/hollow/a2" ] '&&' \
+  [ ! -e "$G0/hollow/left" ] '&&' hasre "^remove the empty folders in "
+mkdir -p "$G0/full"
+echo x >"$G0/full/file"
+out=$(group move "$G0/hollow" "$G0/full")
+check "move: a destination with a file in it still means under it" [ -d "$G0/full/hollow/.git" ] '&&' [ -f "$G0/full/file" ]
+# A store, and a group known by its path (no remote): a move and a publish follow it.
+ks=$root/kstore
+git init -q "$ks"
+git -C "$ks" commit -q --allow-empty -m start
+export GROUP_STORE=$ks GROUP_HOST=k
+group new "$G0/pk" >/dev/null
+git clone -q "$R/b.git" "$G0/pk/m"
+group -C "$G0/pk" add "$G0/pk/m" >/dev/null
+group new "$G0/pk/inner" >/dev/null
+git clone -q "$R/c.git" "$G0/pk/inner/n"
+group -C "$G0/pk/inner" add "$G0/pk/inner/n" >/dev/null
+sections() { git config -f "$ks/hosts/k.conf" --get-regexp '^group\..*\.carry$' | sed -E 's/^group\.(.*)\.carry (.*)$/\1=\2/' | LC_ALL=C sort | paste -sd' ' -; }
+check "store: groups with no remote are keyed by path" [ "$(sections)" = "path:$G0/pk/inner=n path:$G0/pk=m" ]
+out=$(group move "$G0/pk" "$G0/pk2")
+check "move: the store's path keys follow, the group's and those under it" [ "$(sections)" = "path:$G0/pk2/inner=n path:$G0/pk2=m" ] '&&' \
+  [ "$(git -C "$ks" log -1 --format=%s)" = "chore(groups): k: path:$G0/pk is path:$G0/pk2 now" ]
+out=$(group publish "$G0/pk2")
+check "publish: the store's key becomes owner/name" [ "$(sections)" = "path:$G0/pk2/inner=n remotes/pk2=m" ] '&&' \
+  [ "$(GROUP_HOST=k group -C "$G0/pk2" --json | jq -r '.store.drift | (.notRecorded + .notSelected) | length')" = 0 ]
+unset GROUP_STORE GROUP_HOST
+
 # --- a group that cannot take a commit is not changed
 git -C "$H" checkout -q --detach
 n=$(count "$H")
