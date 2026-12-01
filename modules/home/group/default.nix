@@ -85,6 +85,11 @@ in {
           if config.dots.repos.enable or false
           then config.dots.repos.root
           else null;
+        # `group doctor` checks that every group with a remote has an entry.
+        registry =
+          if (config.dots.devlog.dir or null) != null
+          then "${config.dots.devlog.dir}/registry.toml"
+          else null;
       };
       defaultText = lib.literalMD "the `group` CLI built from group.sh";
       description = "The `group` CLI.";

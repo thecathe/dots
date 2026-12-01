@@ -57,6 +57,7 @@ the file, so a change needs no rebuild.
 | `group new [--adopt] DIR` | a group: empty, or with `--adopt` of a directory that holds clones already (each added in place: a member, or local-only without a remote; worktrees hidden); inside a group it becomes a local-only member of it |
 | `group publish [--public] [--owner O] [--name N] [DIR]` | create its GitHub repository (private by default), push it; a local-only member becomes a member |
 | `group move SRC DEST` | move a repository into, out of or between groups, and list where it is still named by its old place (`dots.group.mentions`) |
+| `group doctor [--json] [--only KIND,...]` | read-only: what no longer matches where repositories are: another host's layout (from the store), members moved by hand, Claude Code project folders whose place is gone, places named in `dots.group.mentions`, groups with no registry entry; each finding with the command that would fix it; exit 1 when something is found |
 | `group push \| pull \| fetch` | the whole group through `repos --only`: everything checked out under it, what its references point at, and the groups that hold those (they record the pushed heads) |
 
 Every command that changes something takes `-n`/`--dry-run`, commits what it changes (one commit per repository, of

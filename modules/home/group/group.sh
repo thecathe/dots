@@ -42,6 +42,12 @@
 #   group push|pull|fetch [DIR]          the group, everything checked out under it, what its
 #                                        references point at, and the groups that hold those
 #
+# Checking, read-only (see "doctor" further down):
+#   group doctor [--json] [--only KIND,...]
+#                                        what no longer matches the places repositories are in:
+#                                        another host's layout, members moved by hand, Claude
+#                                        Code's folders, the `mentions` files, the registry
+#
 # The store (GROUP_STORE, `dots.group.store`) is a directory, in practice a
 # private repository (the hosts flake, whose Nix never reads the file), that
 # keeps each host's choice: one file per host, at GROUP_STORE_FILE in it
@@ -134,6 +140,7 @@ usage: group [-C DIR] [status] [-r] [-a] [--json] the group's members, with -r t
        group publish [-n] [--public] [--owner O] [--name N] [DIR]  its GitHub repository, pushed
        group move [-n] SRC DEST                move a repository in, out of or between groups
        group [-C DIR] push|pull|fetch [-n]     the whole group, its references and what holds them
+       group doctor [--json] [--only KIND,...] what no longer matches where repositories are (read-only)
 NAME is a member's path, or its name in .gitmodules; `papers/survey-beam` goes through the member `papers`.
 The store is GROUP_STORE (dots.group.store), this host's file in it GROUP_STORE_FILE ({host}: the host,
 default hosts/{host}.conf); this host is GROUP_HOST, else its hostname.
@@ -1886,6 +1893,325 @@ group_act_cmd() { # group_act_cmd fetch|pull|push ARGS...
   "$repos_cmd" "$verb" --only "${covered[@]}"
 }
 
+# --- doctor: what no longer matches the places repositories are in -------------
+#
+# Read-only. Each finding is a kind, a place, what is wrong and, when there is
+# one, the command that would put it right (never run). Kinds:
+#   layout    another host's store says a group is at a place where this host
+#             has nothing, or something else; or this host's own file names a
+#             place where the group no longer is
+#   carry     a group here, at the place another host has it, does not carry
+#             a member that host carries
+#   member    a member of a group here is not at its path, but a clone of it is
+#             elsewhere (moved by hand, or not moved yet); or its path holds
+#             another repository
+#   claude    a Claude Code project folder (memory and sessions, kept by the
+#             path a session started in) whose directory is gone
+#   mention   a place named in one of the `mentions` files that no longer
+#             exists: a path under the repos root (absolute, ~/, $HOME/ or
+#             Nix's ${config.home.homeDirectory}/), a VS Code workspace's
+#             folder (relative to its file), a manifest's `repos` key whose
+#             repository is cloned at another place, or a `repos` ID of three
+#             parts or more in backquotes (`owner/group/member`)
+#   registry  a group here with a remote and no entry in the devlog's registry
+# `--only KIND,...` runs those parts alone (layout, members, claude, mentions,
+# registry). Exit 0 when nothing is found, 1 when something is.
+claude_dir=${GROUP_CLAUDE_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}}
+registry=${GROUP_REGISTRY:-${GROUP_DEFAULT_REGISTRY:-}}
+
+doctor_findings=()
+finding() { # finding KIND PLACE WHAT [HINT]
+  doctor_findings+=("$(jq -n -c --arg k "$1" --arg p "$2" --arg w "$3" --arg h "${4:-}" \
+    '{kind: $k, place: $p, what: $w, hint: (if $h == "" then null else $h end)}')")
+}
+
+# The clones here, once: `clone_dirs` (every repository `repos` lists, nested
+# ones and local-only members too) and `clone_key` (directory -> owner/name of
+# its origin, when it has one).
+declare -A clone_key=()
+clone_dirs=()
+doctor_clones() {
+  local d u
+  mapfile -t clone_dirs < <("$repos_cmd" --json 2>/dev/null | jq -r '.repos[].path')
+  for d in "${clone_dirs[@]}"; do
+    u=$(git -C "$d" config --get remote.origin.url 2>/dev/null) || continue
+    clone_key[$d]=$(url_key "$u")
+  done
+}
+# clones_of KEY: the directories here whose origin is KEY, one per line.
+clones_of() {
+  local d
+  for d in "${clone_dirs[@]}"; do
+    [ "${clone_key[$d]:-}" != "$1" ] || printf '%s\n' "$d"
+  done
+}
+# clones_named NAME: the directories here whose last part is NAME.
+clones_named() {
+  local d
+  for d in "${clone_dirs[@]}"; do
+    [ "${d##*/}" != "$1" ] || printf '%s\n' "$d"
+  done
+}
+abs_place() { case $1 in /*) printf '%s\n' "$1" ;; *) printf '%s/%s\n' "$HOME" "$1" ;; esac; } # a store path, absolute
+
+# The store: every host's file against this machine.
+doctor_layout() {
+  store_on || return 0
+  local pre post f h k p dir here m skip name own mp
+  local missing=()
+  pre=${store_file%%\{host\}*} post=${store_file#*\{host\}}
+  own=$(store_path)
+  for f in "$store/$pre"*"$post"; do
+    [ -f "$f" ] || continue
+    h=${f#"$store/$pre"}
+    h=${h%"$post"}
+    missing=()
+    # Outermost first, so a group under one that is missing is not said again.
+    while IFS=$'\t' read -r p k; do
+      [ -n "$p" ] || continue
+      dir=$(abs_place "$p")
+      skip=false
+      for m in "${missing[@]}"; do
+        case $dir in "$m"/*) skip=true ;; esac
+      done
+      [ "$skip" = false ] || continue
+      if [ "$f" = "$own" ]; then
+        if [ ! -e "$dir/.git" ]; then
+          missing+=("$dir")
+          here=$(clones_of "$k" | head -n 1)
+          if [ -n "$here" ]; then
+            finding layout "$(tilde "$dir")" "this host's store says $k is here; it is at $(tilde "$here")" "group -C $(tilde "$here") record"
+          else
+            finding layout "$(tilde "$dir")" "this host's store says $k is here, and nothing is" "group record -r in the group above it"
+          fi
+        fi
+        continue
+      fi
+      if [ -e "$dir/.git" ]; then
+        here=$(group_key "$dir")
+        if [ "$here" != "$k" ]; then
+          finding layout "$(tilde "$dir")" "$h has $k here; this host has $here"
+          continue
+        fi
+        while IFS= read -r name; do
+          [ -n "$name" ] || continue
+          # A name that is no member here is the other host's business.
+          mp=$(gm "$dir" "$name" path) || continue
+          is_active "$dir" "$name" "$mp" ||
+            finding carry "$(tilde "$dir")" "$h carries $name in $k, this host does not" "group -C $(tilde "$dir") select $name && group -C $(tilde "$dir") sync"
+        done < <(git config -f "$f" --get-all "group.$k.carry" 2>/dev/null)
+        continue
+      fi
+      missing+=("$dir")
+      case $k in
+        path:*)
+          finding layout "$(tilde "$dir")" "$h has a local-only group here (no remote), which cannot come here" "group publish $(tilde "$dir"), on $h"
+          ;;
+        *)
+          here=$(clones_of "$k" | head -n 1)
+          if [ -n "$here" ]; then
+            finding layout "$(tilde "$dir")" "$h has $k here; this host has it at $(tilde "$here")" "group move $(tilde "$here") $(tilde "$dir")"
+          else
+            finding layout "$(tilde "$dir")" "$h has $k here; it is not cloned on this host" "git clone (its url) $(tilde "$dir") && group -C $(tilde "$dir") sync -r"
+          fi
+          ;;
+      esac
+    done < <(store_sections "$f" | while IFS= read -r k; do
+      p=$(git config -f "$f" --get "group.$k.path" 2>/dev/null) && printf '%s\t%s\n' "$p" "$k"
+    done | LC_ALL=C sort)
+    if [ "$f" != "$own" ] && [ -n "$(store_sections "$f")" ] &&
+      [ -z "$(git config -f "$f" --get-regexp '^group\..*\.path$' 2>/dev/null)" ]; then
+      finding layout "$h" "$h's store file records no places (written before the store had them)" "group record -r in each of its top groups, on $h"
+    fi
+  done
+}
+
+# Groups here: members not where their group records them.
+doctor_members() {
+  local d name path url k other found
+  for d in "${clone_dirs[@]}"; do
+    is_group "$d" || continue
+    while IFS=$'\t' read -r name path; do
+      [ -n "$name" ] || continue
+      kept "$d" "$name" || continue
+      url=$(gm "$d" "$name" url) || continue
+      k=$(url_key "$(remote_url "$d" "$url")")
+      if present "$d/$path"; then
+        other=${clone_key[$d/$path]:-}
+        [ -z "$other" ] || [ "$other" = "$k" ] ||
+          finding member "$(tilde "$d/$path")" "the group records $k here, and $other is here"
+        continue
+      fi
+      found=$(clones_of "$k" | head -n 1)
+      [ -n "$found" ] || continue
+      finding member "$(tilde "$d/$path")" "not here, but $k is cloned at $(tilde "$found")" "group move $(tilde "$found") $(tilde "$d/$path")"
+    done < <(members "$d")
+  done
+}
+
+# Claude Code's project folders: the directory each was kept for, as the
+# newest session in it recorded (the folder's own name is lossy: every
+# character but a letter or a digit becomes -).
+claude_name() { sed 's/[^A-Za-z0-9]/-/g' <<<"$1"; }
+doctor_claude() {
+  local f s cwd c hint to
+  [ -d "$claude_dir/projects" ] || return 0
+  declare -A claude_names=()
+  for c in "${clone_dirs[@]}"; do claude_names[$(claude_name "$c")]=1; done
+  for f in "$claude_dir/projects"/*/; do
+    f=${f%/}
+    # shellcheck disable=SC2012
+    s=$(ls -t "$f"/*.jsonl 2>/dev/null | head -n 1)
+    [ -n "$s" ] || continue
+    cwd=$(grep -o -m 1 '"cwd":"[^"]*"' "$s" | sed -E 's/^"cwd":"(.*)"$/\1/')
+    [ -n "$cwd" ] && [ ! -d "$cwd" ] || continue
+    # Renamed already: its sessions began at the old place, and its name is
+    # that of a clone here.
+    [ -z "${claude_names[${f##*/}]:-}" ] || continue
+    c=$(clones_named "${cwd##*/}" | head -n 1)
+    hint=""
+    if [ -n "$c" ]; then
+      to=$claude_dir/projects/$(claude_name "$c")
+      if [ -e "$to" ]; then
+        hint="merge it into $(tilde "$to") (that folder exists already)"
+      else
+        hint="mv $(tilde "$f") $(tilde "$to")"
+      fi
+    fi
+    finding claude "$(tilde "$f")" "kept for $(tilde "$cwd"), which is gone$([ -z "$c" ] || echo "; $(tilde "$c") has its name")" "$hint"
+  done
+}
+
+# The mentions places: their files, one per line (a directory's tracked
+# files, or all of them outside .git when it is no repository).
+mention_files() {
+  local m f
+  while IFS= read -r m; do
+    [ -n "$m" ] || continue
+    if [ -f "$m" ]; then
+      printf '%s\n' "$m"
+    elif [ -d "$m" ]; then
+      if [ -e "$m/.git" ]; then
+        git -C "$m" ls-files -z | while IFS= read -r -d '' f; do [ -f "$m/$f" ] && printf '%s\n' "$m/$f"; done
+      else
+        find "$m" -name .git -prune -o -type f -print
+      fi
+    fi
+  done <<<"$mention_places"
+}
+# missing_repo PATH DIR: the first part of PATH below DIR (the nearest
+# directory above it that exists): the name of what is gone.
+missing_repo() {
+  local rest=${1#"$2"/}
+  printf '%s\n' "${rest%%/*}"
+}
+doctor_mentions() {
+  [ -n "$mention_places" ] || return 0
+  local file line text p dir k url c root_rel pat
+  root_rel=${repos_root#"$HOME"/}
+  # A path under the repos root, in each spelling of the home directory.
+  # shellcheck disable=SC2016
+  pat="($HOME|~|[\$]HOME|[\$][{]HOME[}]|[\$][{]config[.]home[.]homeDirectory[}])/$root_rel/[^][ \"'\`()<>|,;]*"
+  while IFS= read -r file; do
+    grep -Iq . "$file" 2>/dev/null || continue # text only
+    while IFS=: read -r line text; do
+      p=$text
+      case $p in
+        "$HOME"/*) ;;
+        '~/'*) p=$HOME/${p#'~/'} ;;
+        '$HOME/'*) p=$HOME/${p#'$HOME/'} ;;
+        '${HOME}/'*) p=$HOME/${p#'${HOME}/'} ;;
+        '${config.home.homeDirectory}/'*) p=$HOME/${p#'${config.home.homeDirectory}/'} ;;
+        *) continue ;;
+      esac
+      while :; do
+        case $p in *[.:]) p=${p%?} ;; *) break ;; esac
+      done
+      case $p in *'$'* | *'*'* | *'{'*) continue ;; esac
+      [ ! -e "$p" ] || continue
+      # Only a repository that is gone is drift: a file a repository here no
+      # longer has (renamed in its own history) is not.
+      dir=${p%/*}
+      while [ ! -e "$dir" ]; do dir=${dir%/*}; done
+      git -C "$dir" rev-parse --show-toplevel >/dev/null 2>&1 && continue
+      c=$(clones_named "$(missing_repo "$p" "$dir")" | head -n 1)
+      finding mention "$(tilde "$file"):$line" "$(tilde "$p") does not exist$([ -z "$c" ] || echo "; $(tilde "$c") has its name")"
+    done < <(grep -n -o -E "$pat" "$file" 2>/dev/null | sort -u)
+    while IFS=: read -r line text; do
+      k=${text//\`/}
+      [ -d "$repos_root/${k%%/*}" ] || continue
+      [ -e "$repos_root/$k" ] || finding mention "$(tilde "$file"):$line" "the repos ID $k names no repository here"
+    done < <(grep -n -o -E '`[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+`' "$file" 2>/dev/null | sort -u)
+    case $file in
+      *.code-workspace)
+        # A workspace's folders, relative to the file (VS Code's own way).
+        dir=$(dirname "$file")
+        while IFS=: read -r line text; do
+          p=$(sed -E 's/^"path"[[:space:]]*:[[:space:]]*"(.*)"$/\1/' <<<"$text")
+          case $p in /*) ;; *) p=$dir/$p ;; esac
+          [ ! -e "$p" ] || continue
+          c=$(clones_named "${p##*/}" | head -n 1)
+          finding mention "$(tilde "$file"):$line" "the folder $(tilde "$(realpath -m -- "$p")") does not exist$([ -z "$c" ] || echo "; $(tilde "$c") has its name")"
+        done < <(grep -n -o -E '"path"[[:space:]]*:[[:space:]]*"[^"]*"' "$file")
+        ;;
+      *.json)
+        # A manifest's `repos`: place under $HOME -> url. Only a repository
+        # cloned at another place is drift; one not cloned here is not.
+        jq -e '.repos | type == "object"' "$file" >/dev/null 2>&1 || continue
+        while IFS=$'\t' read -r p url; do
+          [ ! -e "$HOME/$p" ] || continue
+          c=$(clones_of "$(url_key "$url")" | head -n 1)
+          [ -z "$c" ] || finding mention "$(tilde "$file")" "the repos key $p does not exist; $(url_key "$url") is at $(tilde "$c")" "rename the key to ${c#"$HOME"/}"
+        done < <(jq -r '.repos | to_entries[] | select(.value | type == "string") | [.key, .value] | @tsv' "$file")
+        ;;
+    esac
+  done < <(mention_files)
+}
+
+# The registry: a group here with a remote has an entry.
+doctor_registry() {
+  [ -n "$registry" ] && [ -f "$registry" ] || return 0
+  local d k keys
+  keys=$(grep -o -E '^\[repos\."[^"]+"\]' "$registry" | sed -E 's/^\[repos\."(.*)"\]$/\1/')
+  for d in "${clone_dirs[@]}"; do
+    k=${clone_key[$d]:-}
+    [ -n "$k" ] || continue
+    is_group "$d" || continue
+    grep -qxF -- "$k" <<<"$keys" ||
+      finding registry "$(tilde "$d")" "the group $k has no entry in $(tilde "$registry")" "add [repos.\"$k\"] (devlog = false unless it has a folder of its own)"
+  done
+}
+
+doctor_cmd() {
+  local json=false only="" part found
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --json) json=true ;;
+      --only)
+        [ $# -ge 2 ] || usage
+        only=$2
+        shift
+        ;;
+      *) usage ;;
+    esac
+    shift
+  done
+  doctor_clones
+  for part in layout members claude mentions registry; do
+    [[ -z $only || ",$only," == *",$part,"* ]] || continue
+    "doctor_$part"
+  done
+  found=$(printf '%s\n' "${doctor_findings[@]}" | jq -s -c '.')
+  if [ "$json" = true ]; then
+    jq --arg host "$host" '{host: $host, findings: .}' <<<"$found"
+  elif [ "$found" = "[]" ]; then
+    echo "nothing out of place"
+  else
+    jq -r '.[] | "\(.kind): \(.place): \(.what)" + (if .hint then "\n    \(.hint)" else "" end)' <<<"$found"
+  fi
+  [ "$found" = "[]" ]
+}
+
 start=.
 all=false # status -a: ask the remotes of members not here for their heads
 if [ "${1:-}" = -C ]; then
@@ -1930,6 +2256,10 @@ case $cmd in
   push | pull | fetch)
     shift
     group_act_cmd "$cmd" "$@"
+    ;;
+  doctor)
+    shift
+    doctor_cmd "$@"
     ;;
   -h | --help | help) usage ;;
   *) usage ;;
