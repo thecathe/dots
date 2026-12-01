@@ -449,6 +449,34 @@ git -C "$P/a" reset -q --hard origin/main
 json=$(group -C "$P" --json -r)
 check "pin: through -r, a nested member has its pin" [ "$(jq -r '.members[] | select(.path == "a") | .members[0].pin.recorded' <<<"$json")" != null ]
 
+# --- a member whose own submodules are all ordinary ones (beam-bug-crawler and
+# its archive/private) is a repository, not a group: -r does not open it, and
+# neither status nor record treats its submodules as members carried here.
+Q=$root/q
+git init -q "$Q"
+commit "$Q" README "q" "start"
+git clone -q "$root/r-c.git" "$Q/m" 2>/dev/null
+git -C "$Q/m" submodule add -q "$root/r-x.git" x 2>/dev/null
+git -C "$Q/m" commit -q -m "m: x"
+git -C "$Q" submodule add -q "$root/r-c.git" m 2>/dev/null
+kept "$Q" m
+git -C "$Q" add -A
+git -C "$Q" commit -q -m "group: m"
+qstore=$root/qstore
+git init -q "$qstore"
+git -C "$qstore" commit -q --allow-empty -m "start"
+qg() { GROUP_STORE=$qstore GROUP_HOST=alpha group "$@" 2>&1; }
+json=$(qg -C "$Q" --json -r)
+check "plain: a member with ordinary submodules only is no group" \
+  [ "$(jq -r '.members[0] | [.path, .group, .members, .store] | map(tostring) | join(",")' <<<"$json")" = "m,false,null,null" ]
+out=$(qg -C "$Q" -r)
+check "plain: ...the table neither opens it nor says it differs from the store" \
+  hasre '^store ' '&&' hasre '^  m ' '&&' not hasre '^  m .*differs from the store|^ +x '
+out=$(qg -C "$Q" record -r)
+check "plain: ...record -r writes no section for it" not hasre 'r-c: carries x'
+check "plain: a member kept like a clone still makes a group" [ "$(jq -r '.members[0].kept' <<<"$json")" = true ] '&&' \
+  hasre ': carries m$'
+
 group nonsense >/dev/null 2>&1
 check "an unknown command is usage (64)" [ $? -eq 64 ]
 group -C "$W" select >/dev/null 2>&1
