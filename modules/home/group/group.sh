@@ -1712,8 +1712,17 @@ publish_cmd() {
     IFS=$'\t' read -r kind pgd pname ppath <<<"$r"
   fi
   if git -C "$dir" config --get remote.origin.url >/dev/null; then
-    [ "$kind" = local ] || die 1 "$(tilde "$dir") has a remote already (origin): nothing to publish"
+    local up=true
+    git -C "$dir" rev-parse -q --verify '@{u}' >/dev/null 2>&1 || up=false
+    [ "$kind" = local ] || [ "$up" = false ] || die 1 "$(tilde "$dir") has a remote already (origin): nothing to publish"
     echo "$(tilde "$dir"): published already"
+    # Run again after an interruption (a refused push): the push, and the
+    # store's key, which follows the remote, may still be to do.
+    if [ "$up" = false ]; then
+      branch=$(git -C "$dir" symbolic-ref --short -q HEAD) || die 1 "$(tilde "$dir") is on no branch"
+      act "push $branch to it" git -C "$dir" push -q -u origin "$branch" || exit 1
+    fi
+    store_rekey "path:${dir#"$HOME"/}" "$(group_key "$dir")"
   else
     branch=$(git -C "$dir" symbolic-ref --short -q HEAD) || die 1 "$(tilde "$dir") is on no branch"
     local oldkey
