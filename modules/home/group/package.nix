@@ -2,7 +2,8 @@
 # in checks/group.nix build the very same script. What the package was built
 # with travels as GROUP_DEFAULT_* (the store, the file in it, the host, the
 # `repos` to call, its root, the places `move` searches for the old path, and
-# the devlog registry `doctor` reads); the same names without DEFAULT_ in the
+# the devlog registry `doctor` reads, the prefix `publish` gives a group's
+# repository); the same names without DEFAULT_ in the
 # environment override.
 {
   pkgs,
@@ -13,6 +14,7 @@
   reposRoot ? null,
   mentions ? [],
   registry ? null,
+  publishPrefix ? null,
 }:
 pkgs.writeShellApplication {
   name = "group";
@@ -24,6 +26,7 @@ pkgs.writeShellApplication {
     // pkgs.lib.optionalAttrs (repos != null) {GROUP_DEFAULT_REPOS = repos;}
     // pkgs.lib.optionalAttrs (reposRoot != null) {GROUP_DEFAULT_REPOS_ROOT = reposRoot;}
     // pkgs.lib.optionalAttrs (mentions != []) {GROUP_DEFAULT_MENTIONS = pkgs.lib.concatStringsSep "\n" mentions;}
-    // pkgs.lib.optionalAttrs (registry != null) {GROUP_DEFAULT_REGISTRY = registry;};
+    // pkgs.lib.optionalAttrs (registry != null) {GROUP_DEFAULT_REGISTRY = registry;}
+    // pkgs.lib.optionalAttrs (publishPrefix != null) {GROUP_DEFAULT_PUBLISH_PREFIX = publishPrefix;};
   text = builtins.readFile ./group.sh;
 }

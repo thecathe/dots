@@ -74,6 +74,10 @@ case \$1/\$2 in
     name=\${3#*/} src=\$6
     git init -q --bare "$R/\$name.git" && git -C "\$src" remote add origin "$R/\$name.git"
     ;;
+  repo/rename)
+    # rename NEW -R OWNER/OLD --yes
+    [ -d "$R/\${5#*/}.git" ] && [ ! -e "$R/\$3.git" ] && mv "$R/\${5#*/}.git" "$R/\$3.git"
+    ;;
   *) exit 1 ;;
 esac
 EOF
@@ -341,6 +345,29 @@ check "publish: the store's key becomes owner/name" [ "$(sections)" = "path:$G0/
 check "publish: ...where it is stays" [ "$(git config -f "$ks/hosts/k.conf" --get group.remotes/pk2.path)" = "$G0/pk2" ]
 out=$(group -C "$G0/pk2" hosts)
 check "hosts: where the group is on each host" hasre "^  k +$G0/pk2 +m\$"
+# A group is published under the prefix (dots.group.publishPrefix); inner is
+# a local-only member of pk2 and becomes a member under that name.
+out=$(GROUP_PUBLISH_PREFIX=group- group publish "$G0/pk2/inner")
+check "publish: a group's repository gets the prefix" [ -d "$R/group-inner.git" ] '&&' [ ! -e "$R/inner.git" ] '&&' \
+  [ "$(gm "$G0/pk2" submodule.inner.url)" = "$R/group-inner.git" ] '&&' [ "$(sections)" = "remotes/group-inner=n remotes/pk2=inner remotes/pk2=m" ]
+# rename: the GitHub repository, the origin, the url the group records (committed,
+# git's copy synced), this host's store section; what still names it, listed.
+printf 'see `remotes/group-inner` here\n' >"$root/mention.txt"
+before=$(count "$G0/pk2")
+out=$(GROUP_MENTIONS=$root/mention.txt group rename -n "$G0/pk2/inner" group-in)
+check "rename -n: says each step, does nothing" hasre "^would rename the GitHub repository remotes/group-inner to remotes/group-in$" '&&' \
+  hasre "^would commit in .*: chore\(group\): inner is remotes/group-in now$" '&&' hasre "^would rename the store's section remotes/group-inner to remotes/group-in$" '&&' \
+  [ -d "$R/group-inner.git" ] '&&' [ "$(count "$G0/pk2")" = "$before" ] '&&' [ "$(git -C "$G0/pk2/inner" remote get-url origin)" = "$R/group-inner.git" ]
+out=$(GROUP_MENTIONS=$root/mention.txt group -C "$G0/pk2/inner" rename group-in)
+check "rename: GitHub, origin, the group's .gitmodules and git's copy" [ $? -eq 0 ] '&&' [ -d "$R/group-in.git" ] '&&' \
+  [ "$(git -C "$G0/pk2/inner" remote get-url origin)" = "$R/group-in.git" ] '&&' [ "$(gm "$G0/pk2" submodule.inner.url)" = "$R/group-in.git" ] '&&' \
+  [ "$(git -C "$G0/pk2" config submodule.inner.url)" = "$R/group-in.git" ] '&&' [ "$(subject "$G0/pk2")" = "chore(group): inner is remotes/group-in now" ] '&&' clean "$G0/pk2"
+check "rename: ...the store follows, and what still names it is listed" [ "$(sections)" = "remotes/group-in=n remotes/pk2=inner remotes/pk2=m" ] '&&' \
+  has "these still name remotes/group-inner (update them):" '&&' hasre "^  $root/mention.txt:1:"
+out=$(group -C "$G0/pk2/inner" rename group-in 2>&1)
+check "rename: to the name it has is refused" [ $? -eq 1 ] '&&' hasre "called remotes/group-in already"
+out=$(group -C "$G0/pk2/inner" rename o/x 2>&1)
+check "rename: a name with an owner is usage" [ $? -eq 64 ]
 unset GROUP_STORE GROUP_HOST
 
 # --- a group that cannot take a commit is not changed

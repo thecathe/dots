@@ -70,11 +70,25 @@ in {
       '';
     };
 
+    publishPrefix = lib.mkOption {
+      type = lib.types.nullOr (lib.types.strMatching "[A-Za-z0-9_.-]+");
+      default = null;
+      example = "group-";
+      description = ''
+        What `group publish` puts before a group's folder name to name its
+        GitHub repository (`research` becomes `group-research`), so that a
+        group does not take the name a project of the same name wants. Only a
+        group (a directory with a .gitmodules) gets it, never twice; `--name`
+        overrides. Unset, the folder's name alone. `group rename` renames a
+        repository published before.
+      '';
+    };
+
     package = lib.mkOption {
       type = lib.types.package;
       default = import ./package.nix {
         inherit pkgs;
-        inherit (cfg) store storeFile host mentions;
+        inherit (cfg) store storeFile host mentions publishPrefix;
         # References and group actions go through `repos` (where, --only):
         # the one dots.repos installs, with its root, when it is on.
         repos =
