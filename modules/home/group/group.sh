@@ -19,8 +19,10 @@
 #   group hosts [DIR]                    what each host in the store carries in this group
 #
 # The store (GROUP_STORE, `dots.group.store`) is a directory, in practice a
-# private repository of its own, that keeps each host's choice: one file per
-# host, hosts/<host>.conf, in git-config syntax,
+# private repository (the hosts flake, whose Nix never reads the file), that
+# keeps each host's choice: one file per host, at GROUP_STORE_FILE in it
+# (`dots.group.storeFile`, `{host}` standing for the host's name; by default
+# hosts/{host}.conf), in git-config syntax,
 #
 #     [group "thecathe/latex"]
 #         carry = papers
@@ -30,7 +32,8 @@
 # its origin's url (its path under $HOME without one). A host writes only its
 # own file, so two hosts never conflict: `select` and `deselect` change git's
 # state and this file together and commit the file alone (`repos push`
-# publishes it); `sync` makes git's state what the file says for every group it
+# publishes it; a store on no branch, or in the middle of a merge or a rebase,
+# is written but not committed, and says so); `sync` makes git's state what the file says for every group it
 # has a section for (the file wins) and leaves the others as they are; `status`
 # says where the two differ; `record` writes git's state to the file. Without a
 # store, `group` works from git's state alone.
@@ -70,6 +73,7 @@ export GIT_SSH_COMMAND=${GIT_SSH_COMMAND:-"ssh -o BatchMode=yes"}
 # The store and this host's name; GROUP_DEFAULT_* are what the package was built
 # with, GROUP_* in the environment override them.
 store=${GROUP_STORE:-${GROUP_DEFAULT_STORE:-}}
+store_file=${GROUP_STORE_FILE:-${GROUP_DEFAULT_STORE_FILE:-"hosts/{host}.conf"}}
 host=${GROUP_HOST:-${GROUP_DEFAULT_HOST:-}}
 [ -n "$host" ] || host=$(uname -n)
 
@@ -82,7 +86,8 @@ usage: group [-C DIR] [status] [-r] [-a] [--json] the group's members, with -r t
        group [-C DIR] record [-r]              write what this machine carries into the store
        group [-C DIR] hosts                    what each host in the store carries in this group
 NAME is a member's path, or its name in .gitmodules; `papers/survey-beam` goes through the member `papers`.
-The store is GROUP_STORE (dots.group.store); this host is GROUP_HOST, else its hostname.
+The store is GROUP_STORE (dots.group.store), this host's file in it GROUP_STORE_FILE ({host}: the host,
+default hosts/{host}.conf); this host is GROUP_HOST, else its hostname.
 EOF
   exit 64
 }
@@ -127,7 +132,8 @@ is_active() {
 # --- the store: what each host carries, kept apart from git's own state ---------
 
 store_on() { [ -n "$store" ]; }
-store_path() { printf '%s/hosts/%s.conf\n' "$store" "$host"; }
+store_rel() { printf '%s\n' "${store_file//\{host\}/$host}"; } # this host's file, as a path in the store
+store_path() { printf '%s/%s\n' "$store" "$(store_rel)"; }
 
 # group_key GROUPDIR: how the store names a group: the owner and name from its
 # origin's url, whatever the url's form (the last two parts), else its path under
@@ -170,10 +176,24 @@ store_set() {
 }
 
 # store_commit MESSAGE: commit this host's file, and only it, when the store is a
-# git repository and the file changed.
+# git repository and the file changed. The store may have work of its own going
+# on (the hosts flake): on no branch, or in the middle of a merge, a rebase, a
+# cherry-pick or a revert, the file is left written and uncommitted, and that
+# is said.
 store_commit() {
-  local rel=hosts/$host.conf
+  local rel p
+  rel=$(store_rel)
   [ -e "$store/.git" ] || return 0
+  if ! git -C "$store" symbolic-ref -q HEAD >/dev/null; then
+    echo "group: $store is on no branch: $rel is written, not committed" >&2
+    return 0
+  fi
+  for p in MERGE_HEAD rebase-merge rebase-apply CHERRY_PICK_HEAD REVERT_HEAD; do
+    if [ -e "$(git -C "$store" rev-parse --path-format=absolute --git-path "$p")" ]; then
+      echo "group: $store is in the middle of an operation ($p): $rel is written, not committed" >&2
+      return 0
+    fi
+  done
   git -C "$store" add -- "$rel" 2>/dev/null
   git -C "$store" diff --cached --quiet -- "$rel" && return 0
   git -C "$store" commit -q -m "$1" -- "$rel"
@@ -189,7 +209,7 @@ store_note_choice() {
     echo "group: could not write $(store_path)" >&2
     return 1
   fi
-  if ! store_commit "$host: $verb $2 in $key"; then
+  if ! store_commit "chore(groups): $host: $verb $2 in $key"; then
     echo "group: could not commit $(store_path)" >&2
     return 1
   fi
@@ -633,14 +653,18 @@ record_cmd() {
   resolve_top "${dir:-$start}"
   mkdir -p "$(dirname "$(store_path)")" || die 1 "cannot make $(dirname "$(store_path)")"
   record_group "$top" "$rec"
-  store_commit "$host: record $(group_key "$top")$([ "$rec" = true ] && echo " and the groups under it")" ||
+  store_commit "chore(groups): $host: record $(group_key "$top")$([ "$rec" = true ] && echo " and the groups under it")" ||
     die 1 "could not commit $(store_path)"
 }
 
 hosts_cmd() {
   store_on || die 1 "no store: set GROUP_STORE (dots.group.store)"
   resolve_top "${1:-$start}"
-  local key f h names files=("$store"/hosts/*.conf)
+  # Every host's file: the pattern with `*` for the host, whose name is then
+  # read back off each path.
+  local key f h names pre post files
+  pre=${store_file%%\{host\}*} post=${store_file#*\{host\}}
+  files=("$store/$pre"*"$post")
   key=$(group_key "$top")
   printf '%s\n' "$key"
   [ -f "${files[0]}" ] || {
@@ -648,7 +672,8 @@ hosts_cmd() {
     return 0
   }
   for f in "${files[@]}"; do
-    h=$(basename "$f" .conf)
+    h=${f#"$store/$pre"}
+    h=${h%"$post"}
     names=$(git config -f "$f" --get-all "group.$key.carry" 2>/dev/null | paste -sd' ' -)
     printf '  %s\t%s\n' "$h" "${names:--}"
   done | column -t -s $'\t'

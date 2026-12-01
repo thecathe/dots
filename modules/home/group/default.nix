@@ -19,15 +19,27 @@ in {
     store = lib.mkOption {
       type = lib.types.nullOr (lib.types.strMatching "/.+");
       default = null;
-      example = lib.literalExpression ''"''${config.home.homeDirectory}/Documents/git/thecathe/groups"'';
+      example = lib.literalExpression ''"''${config.home.homeDirectory}/Documents/git/thecathe/hosts"'';
       description = ''
         A directory in which `group` keeps what each host carries: one file per
-        host, `hosts/<host>.conf`, in git-config syntax (`[group "owner/name"]`,
-        `carry = member`). In practice a private repository of its own, so that
-        host names stay out of the groups' (possibly public) repositories: a
-        host writes only its own file, `group select` and `group deselect` commit
-        it, `repos push` publishes it, and `group sync` on a new clone restores
-        the choice from it. Unset, `group` works from git's state alone.
+        host (`storeFile`), in git-config syntax (`[group "owner/name"]`,
+        `carry = member`). In practice a private repository, such as the hosts
+        flake (the file is not Nix and nothing imports it, so changing it needs
+        no rebuild), so that host names stay out of the groups' (possibly
+        public) repositories: a host writes only its own file, `group select`
+        and `group deselect` commit it (that file alone), `repos push` publishes
+        it, and `group sync` on a new clone restores the choice from it. Unset,
+        `group` works from git's state alone.
+      '';
+    };
+
+    storeFile = lib.mkOption {
+      type = lib.types.nullOr (lib.types.strMatching "[^/].*\\{host\\}.*");
+      default = null;
+      example = "{host}/groups.conf";
+      description = ''
+        Where in the store each host's file is, `{host}` standing for the host's
+        name (once). Unset, `hosts/{host}.conf`.
       '';
     };
 
@@ -45,7 +57,7 @@ in {
       type = lib.types.package;
       default = import ./package.nix {
         inherit pkgs;
-        inherit (cfg) store host;
+        inherit (cfg) store storeFile host;
       };
       defaultText = lib.literalMD "the `group` CLI built from group.sh";
       description = "The `group` CLI.";
