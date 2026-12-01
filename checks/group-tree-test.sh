@@ -370,6 +370,17 @@ out=$(group -C "$G0/pk2/inner" rename group-in 2>&1)
 check "rename: to the name it has is refused" [ $? -eq 1 ] '&&' hasre "called remotes/group-in already"
 out=$(group -C "$G0/pk2/inner" rename o/x 2>&1)
 check "rename: a name with an owner is usage" [ $? -eq 64 ]
+# A publish whose push was refused leaves the repository created and the origin
+# set, and nothing else; run again, it pushes, renames the store's section and
+# makes the member.
+group new "$G0/pk2/late" >/dev/null
+git init -q --bare "$R/late.git"
+git -C "$G0/pk2/late" remote add origin "$R/late.git"
+out=$(group publish "$G0/pk2/late")
+check "publish, resumed: pushed, the store's key follows, a member now" [ $? -eq 0 ] '&&' has "$G0/pk2/late: published already" '&&' \
+  [ "$(git --git-dir="$R/late.git" rev-parse main)" = "$(git -C "$G0/pk2/late" rev-parse HEAD)" ] '&&' \
+  [ "$(git config -f "$ks/hosts/k.conf" --get group.remotes/late.path)" = "$G0/pk2/late" ] '&&' \
+  [ -z "$(git config -f "$ks/hosts/k.conf" --get "group.path:$G0/pk2/late.path")" ] '&&' [ "$(gm "$G0/pk2" submodule.late.url)" = "$R/late.git" ]
 unset GROUP_STORE GROUP_HOST
 
 # --- a group that cannot take a commit is not changed
