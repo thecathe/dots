@@ -935,6 +935,8 @@ check "bump: ...each remote records the newest pushed head" \
 rk=$(basename "$root")
 out=$(kb repos where "$rk/k-leaf")
 check "where: the ID and directory of the clone whose origin it is" [ "$out" = "k/top/mid/leaf"$'\t'"$K/mid/leaf" ]
+out=$(kb repos where "${rk^^}/K-LEAF")
+check "where: in any case (GitHub's names ignore it)" [ "$out" = "k/top/mid/leaf"$'\t'"$K/mid/leaf" ]
 kb repos where "$rk/nothing" >/dev/null 2>&1
 check "where: none found is exit 2" [ $? -eq 2 ]
 out=$(kb repos fetch --only "$K/mid" 2>&1)

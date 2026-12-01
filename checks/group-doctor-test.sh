@@ -113,6 +113,20 @@ out=$(jq -r '.findings[] | "\(.kind)|\(.place)|\(.what)"' <<<"$json")
 check "carry: the other host carries a member this one does not" has "carry|~/git/o/grp|desk carries m in remotes/grp, this host does not" '&&' \
   not hasre '^layout\|~/git/o/grp\|'
 
+# --- the same repository, its name spelt in another case (GitHub ignores case):
+# the same group, and the spelling is said, with the url that matches.
+git -C "$G/grp" remote set-url origin "$R/GRP.git"
+json=$(group doctor --json --only layout)
+out=$(jq -r '.findings[] | "\(.kind)|\(.place)|\(.what)|\(.hint)"' <<<"$json")
+check "layout: another case is the same repository, and the spelling is said" \
+  has "layout|~/git/o/grp|its origin spells remotes/GRP, and desk's store remotes/grp|git -C ~/git/o/grp remote set-url origin $R/grp.git" '&&' \
+  has "carry|~/git/o/grp|desk carries m in remotes/grp, this host does not|group -C ~/git/o/grp select m && group -C ~/git/o/grp sync"
+mv "$G/grp" "$G/grp-elsewhere"
+out=$(group doctor --only layout)
+check "layout: ...and a clone at another place is found in any case" has "    group move ~/git/o/grp-elsewhere ~/git/o/grp"
+mv "$G/grp-elsewhere" "$G/grp"
+git -C "$G/grp" remote set-url origin "$R/grp.git"
+
 # --- member: m selected here, cloned by hand at another place.
 git -C "$G/grp" config submodule.m.active true
 git clone -q "$R/m.git" "$G/m-by-hand"
