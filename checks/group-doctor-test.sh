@@ -133,10 +133,27 @@ git clone -q "$R/m.git" "$G/m-by-hand"
 out=$(group doctor --only members)
 check "member: not at its path, its clone elsewhere, with the move" \
   has "member: ~/git/o/grp/m: not here, but remotes/m is cloned at ~/git/o/m-by-hand" '&&' has "    group move ~/git/o/m-by-hand ~/git/o/grp/m"
-rm -rf "$G/grp/m"
-mv "$G/m-by-hand" "$G/grp/m"
+# The move doctor names: onto the member's own path (the empty folder git
+# leaves), the clone takes its place and is selected; the group is not changed.
+git -C "$G/grp" config --unset submodule.m.active
+before=$(git -C "$G/grp" rev-parse HEAD)
+out=$(group move -n "$G/m-by-hand" "$G/grp/m")
+check "move onto a member's path -n: says it, does nothing" hasre "^would select m in ~/git/o/grp \(it is here now\)$" '&&' [ -d "$G/m-by-hand/.git" ]
+out=$(group move "$G/m-by-hand" "$G/grp/m" 2>&1)
+check "move onto a member's path: the clone is the member, selected, no commit" [ $? -eq 0 ] '&&' [ -d "$G/grp/m/.git" ] '&&' \
+  [ ! -e "$G/m-by-hand" ] '&&' [ "$(git -C "$G/grp" config submodule.m.active)" = true ] '&&' \
+  [ "$(git -C "$G/grp" rev-parse HEAD)" = "$before" ] '&&' [ -z "$(git -C "$G/grp" status --porcelain)" ]
 out=$(group doctor --only members)
 check "member: at its path, nothing" [ $? -eq 0 ] '&&' has "nothing out of place"
+# Another repository onto that path is refused (the entry is taken).
+mv "$G/grp/m" "$G/m-back"
+mkdir "$G/grp/m"
+git clone -q "$R/other.git" "$G/not-m"
+out=$(group move "$G/not-m" "$G/grp/m" 2>&1)
+check "move onto a member's path: another repository is refused" [ $? -eq 1 ] '&&' hasre "already has an entry" '&&' [ -d "$G/not-m/.git" ]
+rm -rf "$G/not-m"
+rmdir "$G/grp/m"
+mv "$G/m-back" "$G/grp/m"
 git -C "$G/grp/m" remote set-url origin "$R/other.git"
 out=$(group doctor --only members)
 check "member: its path holds another repository" has "member: ~/git/o/grp/m: the group records remotes/m here, and remotes/other is here"

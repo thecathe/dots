@@ -1816,7 +1816,19 @@ move_cmd() {
   kind=member
   if [ "$okind" = local ] || [ -z "$url" ]; then kind=local; fi
   name=${dest#"$ng"/}
-  [ -z "$ng" ] || taken "$ng" "$name" "$name"
+  # DEST is the path of a member the group records already, and SRC a clone of
+  # that member's repository (what `doctor` finds on a host where the group was
+  # cloned after the repository): the clone takes its place, and is selected.
+  local fill="" mname mpath murl
+  if [ -n "$ng" ] && [ -n "$url" ]; then
+    while IFS=$'\t' read -r mname mpath; do
+      [ "$mpath" = "$name" ] || continue
+      murl=$(gm "$ng" "$mname" url || true)
+      murl=$(url_key "$(remote_url "$ng" "$murl")")
+      if [ "${murl,,}" = "$(url_key "$url" | tr '[:upper:]' '[:lower:]')" ]; then fill=$mname; fi
+    done < <(members "$ng")
+  fi
+  [ -z "$ng" ] || [ -n "$fill" ] || taken "$ng" "$name" "$name"
   branch=$(git -C "$src" symbolic-ref --short -q HEAD || true)
   [ "$kind" = local ] || [ -n "$branch" ] || die 1 "$(tilde "$src") is on no branch: check its branch out first"
   if [ -n "$okind" ]; then
@@ -1824,7 +1836,11 @@ move_cmd() {
   else
     move_clone "$src" "$dest" || exit 1
   fi
-  if [ -n "$ng" ]; then
+  if [ -n "$fill" ]; then
+    exclude_worktrees "$ng"
+    act "select $fill in $(tilde "$ng") (it is here now)" git -C "$ng" config "submodule.$fill.active" true || exit 1
+    [ "$dry" = true ] || note_carry "$ng" "$fill" true
+  elif [ -n "$ng" ]; then
     exclude_worktrees "$ng"
     if [ "$kind" = local ]; then
       register_local "$ng" "$name" "$name" || exit 1
