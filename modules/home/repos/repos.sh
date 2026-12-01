@@ -989,7 +989,7 @@ case $cmd in
       url=$(git -C "$dir" config --get remote.origin.url 2>/dev/null) || continue
       key=$(sed -E 's#(\.git)?/*$##' <<<"$url" | awk -F'[/:]' 'NF >= 2 { print $(NF - 1) "/" $NF }')
       for want in "$@"; do
-        if [ "$key" = "$want" ]; then
+        if [ "${key,,}" = "${want,,}" ]; then # GitHub names ignore case
           printf '%s\t%s\n' "$(repo_id "$dir")" "$dir"
           found=1
         fi

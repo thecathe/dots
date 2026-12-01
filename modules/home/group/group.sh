@@ -2040,11 +2040,13 @@ doctor_clones() {
     clone_key[$d]=$(url_key "$u")
   done
 }
-# clones_of KEY: the directories here whose origin is KEY, one per line.
+# clones_of KEY: the directories here whose origin is KEY, one per line, in
+# any case (GitHub's names ignore it: INDIMO is indimo).
 clones_of() {
-  local d
+  local d k
   for d in "${clone_dirs[@]}"; do
-    [ "${clone_key[$d]:-}" != "$1" ] || printf '%s\n' "$d"
+    k=${clone_key[$d]:-}
+    [ "${k,,}" != "${1,,}" ] || printf '%s\n' "$d"
   done
 }
 # clones_named NAME: the directories here whose last part is NAME.
@@ -2091,10 +2093,16 @@ doctor_layout() {
       fi
       if [ -e "$dir/.git" ]; then
         here=$(group_key "$dir")
-        if [ "$here" != "$k" ]; then
+        if [ "${here,,}" != "${k,,}" ]; then
           finding layout "$(tilde "$dir")" "$h has $k here; this host has $here"
           continue
         fi
+        # The same repository, spelt otherwise in this clone's origin: the
+        # store keys each host's sections by its own spelling, so they would
+        # not meet.
+        [ "$here" = "$k" ] ||
+          finding layout "$(tilde "$dir")" "its origin spells $here, and $h's store $k" \
+            "git -C $(tilde "$dir") remote set-url origin $(swap_name "$(git -C "$dir" config --get remote.origin.url)" "${here#*/}" "${k#*/}" | sed "s#/${here%%/*}/#/${k%%/*}/#")"
         while IFS= read -r name; do
           [ -n "$name" ] || continue
           # A name that is no member here is the other host's business.
@@ -2140,7 +2148,7 @@ doctor_members() {
       k=$(url_key "$(remote_url "$d" "$url")")
       if present "$d/$path"; then
         other=${clone_key[$d/$path]:-}
-        [ -z "$other" ] || [ "$other" = "$k" ] ||
+        [ -z "$other" ] || [ "${other,,}" = "${k,,}" ] ||
           finding member "$(tilde "$d/$path")" "the group records $k here, and $other is here"
         continue
       fi
@@ -2283,7 +2291,7 @@ doctor_registry() {
     k=${clone_key[$d]:-}
     [ -n "$k" ] || continue
     is_group "$d" || continue
-    grep -qxF -- "$k" <<<"$keys" ||
+    grep -qixF -- "$k" <<<"$keys" ||
       finding registry "$(tilde "$d")" "the group $k has no entry in $(tilde "$registry")" "add [repos.\"$k\"] (devlog = false unless it has a folder of its own)"
   done
 }
