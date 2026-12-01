@@ -8,6 +8,9 @@
 # group-tree: the verbs that change the tree (new, add, remove, drop, move,
 # publish, with a stand-in for gh) and the whole-group push, pull and fetch
 # through `repos` (built from the same tree), references included.
+#
+# group-doctor: `group doctor` under a throwaway $HOME, with two hosts in the
+# store, Claude Code folders, mention files and a registry.
 {inputs}: let
   pkgs = inputs.nixpkgs.legacyPackages.x86_64-linux;
   group = import ../modules/home/group/package.nix {inherit pkgs;};
@@ -19,6 +22,10 @@ in {
   '';
   group-tree = pkgs.runCommand "group-tree-behaviour" {nativeBuildInputs = [group repos pkgs.git pkgs.jq];} ''
     bash ${./group-tree-test.sh}
+    touch $out
+  '';
+  group-doctor = pkgs.runCommand "group-doctor-behaviour" {nativeBuildInputs = [group repos pkgs.git pkgs.jq];} ''
+    bash ${./group-doctor-test.sh}
     touch $out
   '';
 }

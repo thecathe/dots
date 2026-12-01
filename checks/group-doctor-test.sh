@@ -1,0 +1,212 @@
+#!/usr/bin/env bash
+# Behaviour of `group doctor` against real repositories under a throwaway
+# $HOME: another host's layout in the store (a group at another place here, one
+# not cloned, a local-only one, one under a missing one, a member the other host
+# carries), this host's own stale record, a member moved by hand, Claude Code
+# folders (gone, and renamed already), the mentions files (a gone repository in
+# each spelling of the home directory, a file a repository no longer has, a VS
+# Code folder, a manifest key, a repos ID) and the registry. Run by
+# checks/group.nix (group, repos, git and jq on PATH); run by hand the same way.
+set -u
+
+root=$(mktemp -d)
+trap 'rm -rf "$root"' EXIT
+export HOME=$root/home GIT_CONFIG_NOSYSTEM=1
+mkdir -p "$HOME"
+git config --global user.name tester
+git config --global user.email tester@example.invalid
+git config --global init.defaultBranch main
+git config --global protocol.file.allow always # local submodule URLs
+
+fails=0
+ok() { printf 'ok    %s\n' "$1"; }
+bad() {
+  printf 'FAIL  %s\n' "$1"
+  fails=$((fails + 1))
+}
+# check NAME CONDITION...: conditions joined by a quoted '&&', every one must hold.
+check() {
+  local name=$1 held=1 a
+  local cond=()
+  shift
+  for a in "$@" '&&'; do
+    if [ "$a" = '&&' ]; then
+      if [ "${#cond[@]}" -gt 0 ] && ! "${cond[@]}"; then held=0; fi
+      cond=()
+    else
+      cond+=("$a")
+    fi
+  done
+  if [ "$held" -eq 1 ]; then ok "$name"; else bad "$name"; fi
+}
+not() { ! "$@"; }
+has() { grep -qxF -- "$1" <<<"$out"; }        # has LINE: exactly that line in the last output
+hasre() { grep -qE -- "$1" <<<"$out"; }       # hasre REGEX: a line of it matches
+kinds() { jq -r '[.findings[].kind] | join(",")' <<<"$json"; }
+commit() { # commit DIR FILE CONTENT MESSAGE
+  printf '%s\n' "$3" >"$1/$2"
+  git -C "$1" add "$2"
+  git -C "$1" commit -q -m "$4"
+}
+R=$root/remotes
+mkdir -p "$R"
+remote() { # remote NAME: a bare repository with one commit
+  git init -q --bare "$R/$1.git"
+  git clone -q "$R/$1.git" "$root/seed-$1" 2>/dev/null
+  commit "$root/seed-$1" f 1 one
+  git -C "$root/seed-$1" push -q origin main
+}
+for n in grp m other; do remote "$n"; done
+# grp is a group: its member m, kept like a clone.
+git -C "$root/seed-grp" submodule add -q "$R/m.git" m 2>/dev/null
+git -C "$root/seed-grp" config -f .gitmodules submodule.m.ignore all
+git -C "$root/seed-grp" config -f .gitmodules submodule.m.update none
+git -C "$root/seed-grp" add -A
+git -C "$root/seed-grp" commit -q -m "group: m"
+git -C "$root/seed-grp" push -q origin main
+
+# This host is lap; the store holds lap's file and desk's.
+G=$HOME/git/o
+mkdir -p "$G"
+store=$root/store
+git init -q "$store"
+git -C "$store" commit -q --allow-empty -m start
+export REPOS_ROOT=$HOME/git REPOS_OWNERS='["o"]' REPOS_NESTED_OWNERS='["o"]'
+export GROUP_STORE=$store GROUP_STORE_FILE='{host}/groups.conf' GROUP_HOST=lap
+export GROUP_REPOS_ROOT=$HOME/git GROUP_REPOS=repos
+export GROUP_CLAUDE_DIR=$root/claude GROUP_MENTIONS="" GROUP_REGISTRY=""
+mkdir -p "$store/desk"
+cat >"$store/desk/groups.conf" <<'EOF'
+[group "remotes/grp"]
+	path = git/o/grp
+	carry = m
+[group "path:git/o/loc"]
+	path = git/o/loc
+[group "remotes/gone"]
+	path = git/o/gone
+[group "remotes/inner"]
+	path = git/o/gone/inner
+EOF
+
+# --- nothing here yet but an empty tree: what desk has is all missing.
+json=$(group doctor --json --only layout)
+code=$?
+check "layout: findings are exit 1, in JSON with this host's name" [ "$code" -eq 1 ] '&&' [ "$(jq -r .host <<<"$json")" = lap ]
+out=$(jq -r '.findings[] | "\(.place)|\(.what)|\(.hint)"' <<<"$json")
+check "layout: a group another host has, not cloned here" \
+  has "~/git/o/grp|desk has remotes/grp here; it is not cloned on this host|git clone (its url) ~/git/o/grp && group -C ~/git/o/grp sync -r"
+check "layout: a local-only group there cannot come here" \
+  has "~/git/o/loc|desk has a local-only group here (no remote), which cannot come here|group publish ~/git/o/loc, on desk"
+check "layout: a group under a missing one is not said again" hasre '^~/git/o/gone\|' '&&' not hasre '^~/git/o/gone/inner'
+
+# --- grp cloned at another place: move it there.
+git clone -q "$R/grp.git" "$G/old-grp"
+json=$(group doctor --json --only layout)
+out=$(jq -r '.findings[] | "\(.place)|\(.what)|\(.hint)"' <<<"$json")
+check "layout: the group is here at another place, moved there" \
+  has "~/git/o/grp|desk has remotes/grp here; this host has it at ~/git/o/old-grp|group move ~/git/o/old-grp ~/git/o/grp"
+mv "$G/old-grp" "$G/grp"
+
+# --- grp at the right place, m not carried here: desk carries it.
+json=$(group doctor --json --only layout)
+out=$(jq -r '.findings[] | "\(.kind)|\(.place)|\(.what)"' <<<"$json")
+check "carry: the other host carries a member this one does not" has "carry|~/git/o/grp|desk carries m in remotes/grp, this host does not" '&&' \
+  not hasre '^layout\|~/git/o/grp\|'
+
+# --- member: m selected here, cloned by hand at another place.
+git -C "$G/grp" config submodule.m.active true
+git clone -q "$R/m.git" "$G/m-by-hand"
+out=$(group doctor --only members)
+check "member: not at its path, its clone elsewhere, with the move" \
+  has "member: ~/git/o/grp/m: not here, but remotes/m is cloned at ~/git/o/m-by-hand" '&&' has "    group move ~/git/o/m-by-hand ~/git/o/grp/m"
+rm -rf "$G/grp/m"
+mv "$G/m-by-hand" "$G/grp/m"
+out=$(group doctor --only members)
+check "member: at its path, nothing" [ $? -eq 0 ] '&&' has "nothing out of place"
+git -C "$G/grp/m" remote set-url origin "$R/other.git"
+out=$(group doctor --only members)
+check "member: its path holds another repository" has "member: ~/git/o/grp/m: the group records remotes/m here, and remotes/other is here"
+git -C "$G/grp/m" remote set-url origin "$R/m.git"
+
+# --- this host's own record names a place the group has left.
+group -C "$G/grp" record >/dev/null
+check "store: record writes this host's places" [ "$(git config -f "$store/lap/groups.conf" --get group.remotes/grp.path)" = git/o/grp ]
+mv "$G/grp" "$G/grp-moved"
+json=$(group doctor --json --only layout)
+out=$(jq -r '.findings[] | "\(.place)|\(.what)|\(.hint)"' <<<"$json")
+check "layout: this host's store names a place where the group no longer is" \
+  has "~/git/o/grp|this host's store says remotes/grp is here; it is at ~/git/o/grp-moved|group -C ~/git/o/grp-moved record"
+mv "$G/grp-moved" "$G/grp"
+
+# --- Claude Code: a folder kept for a place that is gone, and one renamed already.
+cl=$GROUP_CLAUDE_DIR/projects
+mkdir -p "$cl/-old" "$cl/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$G/grp")"
+printf '{"type":"user","cwd":"%s"}\n' "$HOME/old/place/grp" >"$cl/-old/s.jsonl"
+printf '{"type":"user","cwd":"%s"}\n' "$HOME/old/place/grp" >"$cl/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$G/grp")/s.jsonl"
+mkdir -p "$cl/-alive"
+printf '{"type":"user","cwd":"%s"}\n' "$G/grp" >"$cl/-alive/s.jsonl"
+json=$(group doctor --json --only claude)
+check "claude: one finding, the folder whose place is gone" [ "$(kinds)" = claude ] '&&' \
+  [ "$(jq -r '.findings[0].place' <<<"$json")" = "$cl/-old" ] '&&' \
+  [ "$(jq -r '.findings[0].what' <<<"$json")" = "kept for ~/old/place/grp, which is gone; ~/git/o/grp has its name" ]
+check "claude: the clone's own folder exists, so it is to merge" \
+  [ "$(jq -r '.findings[0].hint' <<<"$json")" = "merge it into $cl/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$G/grp") (that folder exists already)" ]
+out=$(jq -r '.findings[].place' <<<"$json")
+
+# --- mentions: places named in config files.
+mdir=$root/mentions
+mkdir -p "$mdir/vscode"
+cat >"$mdir/home.nix" <<'EOF'
+  a = "${config.home.homeDirectory}/git/o/gone-repo/x";
+  b = "~/git/o/grp/no-such-file";
+  c = "$HOME/git/o/grp";
+  d = "~/git/o/${name}";
+  e = the ID `o/grp/nope` and `o/grp/m` and `someone/else/x`.
+EOF
+cat >"$mdir/vscode/w.code-workspace" <<'EOF'
+{ "folders": [
+    { "path": "../../home/git/o/grp" },
+    { "path": "../../home/git/o/nowhere" }
+] }
+EOF
+printf '{"repos": {"git/o/m-old": "%s", "git/o/never": "%s"}}\n' "$R/m.git" "$R/never.git" >"$mdir/manifest.json"
+export GROUP_MENTIONS=$mdir
+json=$(group doctor --json --only mentions)
+out=$(jq -r '.findings[] | "\(.place)|\(.what)"' <<<"$json")
+check "mention: a gone repository named through the Nix home directory" has "$mdir/home.nix:1|~/git/o/gone-repo/x does not exist"
+check "mention: a file a repository here no longer has is not drift" not hasre 'no-such-file'
+check "mention: a place that exists, or a templated one, is nothing" not hasre 'home.nix:3\|' '&&' not hasre 'home.nix:4\|'
+check "mention: a repos ID of three parts that names nothing" has "$mdir/home.nix:5|the repos ID o/grp/nope names no repository here" '&&' \
+  not hasre 'o/grp/m names' '&&' not hasre 'someone/else'
+check "mention: a VS Code folder, relative to its file" has "$mdir/vscode/w.code-workspace:3|the folder ~/git/o/nowhere does not exist" '&&' \
+  not hasre 'w.code-workspace:2'
+check "mention: a manifest key whose repository is cloned elsewhere, not one never cloned" \
+  has "$mdir/manifest.json|the repos key git/o/m-old does not exist; remotes/m is at ~/git/o/grp/m" '&&' not hasre 'never'
+export GROUP_MENTIONS=""
+
+# --- registry: a group with a remote and no entry.
+reg=$root/registry.toml
+printf '[repos."remotes/other"]\ndevlog = false\n' >"$reg"
+out=$(GROUP_REGISTRY=$reg group doctor --only registry)
+check "registry: a group with no entry" has "registry: ~/git/o/grp: the group remotes/grp has no entry in $reg"
+printf '[repos."remotes/grp"]\ndevlog = false\n' >>"$reg"
+out=$(GROUP_REGISTRY=$reg group doctor --only registry)
+check "registry: with its entry, nothing (a member that is no group needs none)" [ $? -eq 0 ] '&&' has "nothing out of place"
+
+# --- all of it at once: what is left is desk's local-only and gone groups and the Claude folder.
+json=$(group doctor --json)
+check "all: every part runs; m is carried here now, so no carry finding" [ "$(kinds)" = "layout,layout,claude" ] '&&' \
+  [ "$(jq -r '[.findings[].place] | join(",")' <<<"$json")" = "~/git/o/gone,~/git/o/loc,$GROUP_CLAUDE_DIR/projects/-old" ]
+rm -rf "$GROUP_CLAUDE_DIR" "$store/desk"
+out=$(group doctor)
+check "all: nothing left, exit 0" [ $? -eq 0 ] '&&' [ "$out" = "nothing out of place" ]
+group doctor --bogus >/dev/null 2>&1
+check "an unknown option is usage (64)" [ $? -eq 64 ]
+
+echo
+if [ "$fails" -eq 0 ]; then
+  echo "all checks passed"
+else
+  echo "$fails check(s) failed"
+  exit 1
+fi

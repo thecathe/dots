@@ -250,7 +250,8 @@ check "store: a second name is a second line and a second commit" [ "$(carried a
 group -C "$root/s1" deselect b >/dev/null
 check "store: deselect takes the name out and commits" [ "$(carried alpha "$key")" = a ] '&&' [ "$(subject)" = "chore(groups): alpha: drop b in $key" ]
 group -C "$root/s1" deselect a >/dev/null
-check "store: the last name takes the section with it" [ -z "$(carried alpha "$key")" ] '&&' not grep -q "^\[group" "$store/hosts/alpha.conf"
+check "store: the last name leaves the section with where the group is" [ -z "$(carried alpha "$key")" ] '&&' \
+  [ "$(git config -f "$store/hosts/alpha.conf" --get "group.$key.path")" = "$root/s1" ]
 group -C "$root/s1" select a >/dev/null
 # Something else staged in the store is not swept into the commit.
 echo x >"$store/other.txt"
@@ -296,7 +297,7 @@ check "record: writes what is selected, and commits" has "$key: carries a" '&&' 
 
 # What each host carries.
 out=$(group -C "$root/s2" hosts)
-check "hosts: what each host carries in this group" hasre "^  alpha +a c$" '&&' hasre "^  beta +c$"
+check "hosts: what each host carries in this group, and where" hasre "^  alpha +$root/s2 +a c\$" '&&' hasre "^  beta +\S+ +c\$"
 
 # A name in the file that is not a member is named.
 git config -f "$store/hosts/alpha.conf" --add "group.$key.carry" ghost
@@ -351,7 +352,7 @@ check "store file: written where the pattern says, one per host" \
 check "store file: each committed alone" [ "$(git -C "$hstore" show --name-only --format= HEAD)" = beta/groups.conf ] '&&' \
   [ -z "$(git -C "$hstore" status --porcelain)" ]
 out=$(GROUP_HOST=alpha group -C "$root/h1" hosts)
-check "store file: hosts reads the host's name off each path" hasre "^  alpha +b$" '&&' hasre "^  beta +c$" '&&' not hasre "common"
+check "store file: hosts reads the host's name off each path" hasre "^  alpha +\S+ +b\$" '&&' hasre "^  beta +\S+ +c\$" '&&' not hasre "common"
 # A store in the middle of something of its own is written, not committed.
 git -C "$hstore" switch -q -c side
 commit "$hstore" common/x.nix "{ a = 1; }" "side"

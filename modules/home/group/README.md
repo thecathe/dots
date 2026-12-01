@@ -28,9 +28,13 @@ of its own, in git-config syntax:
 
 ```ini
 [group "thecathe/latex"]
+	path = Documents/git/thecathe/latex
 	carry = papers
 	carry = projects
 ```
+
+`path` is where the group lives on that host (under `$HOME`), written whenever `group` writes the section (`select`,
+`deselect`, `record`, `new`) and kept up to date by `move`, so another host can be told the layout (`hosts` shows it).
 
 `select` and `deselect` change both and commit that file alone (one commit per change, nothing else swept in; a store
 in the middle of a merge or a rebase is written, not committed, and `group` says so). `sync` makes git's state what the
@@ -53,6 +57,7 @@ the file, so a change needs no rebuild.
 | `group new [--adopt] DIR` | a group: empty, or with `--adopt` of a directory that holds clones already (each added in place: a member, or local-only without a remote; worktrees hidden); inside a group it becomes a local-only member of it |
 | `group publish [--public] [--owner O] [--name N] [DIR]` | create its GitHub repository (private by default), push it; a local-only member becomes a member |
 | `group move SRC DEST` | move a repository into, out of or between groups, and list where it is still named by its old place (`dots.group.mentions`) |
+| `group doctor [--json] [--only KIND,...]` | read-only: what no longer matches where repositories are: another host's layout (from the store), members moved by hand, Claude Code project folders whose place is gone, places named in `dots.group.mentions`, groups with no registry entry; each finding with the command that would fix it; exit 1 when something is found |
 | `group push \| pull \| fetch` | the whole group through `repos --only`: everything checked out under it, what its references point at, and the groups that hold those (they record the pushed heads) |
 
 Every command that changes something takes `-n`/`--dry-run`, commits what it changes (one commit per repository, of
@@ -63,7 +68,10 @@ operation is left alone. Run again after an interruption, a command skips what i
 
 - **Moving a repository changes its path**: `move` repairs worktrees and says so for `direnv`, and lists the lines
   in `dots.group.mentions` (hosts, the workspaces manifest, the devlog registry) that still name the old place; editor
-  workspaces and anything else keyed by the path need updating by hand.
+  workspaces and anything else keyed by the path need updating by hand. `group doctor` finds what is left.
+- **On another host**, `group doctor` reads the other hosts' files in the store (each records where its groups are)
+  and says what to clone, move or select to match, outermost group first. Move a member's old clone in before
+  `sync`, or the sync clones a second copy. A group with no remote cannot come over: publish it first.
 - **Deleting a group's directory deletes its members**, unpushed work included. `drop` and `remove --drop` check
   first; a plain `rm` does not.
 - **Pushing a group can commit to another**: a reference's home group records the referenced repository's new head.

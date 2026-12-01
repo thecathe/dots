@@ -1,8 +1,9 @@
 # group (see group.sh), as its own file so the module and the behaviour checks
 # in checks/group.nix build the very same script. What the package was built
 # with travels as GROUP_DEFAULT_* (the store, the file in it, the host, the
-# `repos` to call, its root, and the places `move` searches for the old path);
-# the same names without DEFAULT_ in the environment override.
+# `repos` to call, its root, the places `move` searches for the old path, and
+# the devlog registry `doctor` reads); the same names without DEFAULT_ in the
+# environment override.
 {
   pkgs,
   store ? null,
@@ -11,6 +12,7 @@
   repos ? null,
   reposRoot ? null,
   mentions ? [],
+  registry ? null,
 }:
 pkgs.writeShellApplication {
   name = "group";
@@ -21,6 +23,7 @@ pkgs.writeShellApplication {
     // pkgs.lib.optionalAttrs (host != null) {GROUP_DEFAULT_HOST = host;}
     // pkgs.lib.optionalAttrs (repos != null) {GROUP_DEFAULT_REPOS = repos;}
     // pkgs.lib.optionalAttrs (reposRoot != null) {GROUP_DEFAULT_REPOS_ROOT = reposRoot;}
-    // pkgs.lib.optionalAttrs (mentions != []) {GROUP_DEFAULT_MENTIONS = pkgs.lib.concatStringsSep "\n" mentions;};
+    // pkgs.lib.optionalAttrs (mentions != []) {GROUP_DEFAULT_MENTIONS = pkgs.lib.concatStringsSep "\n" mentions;}
+    // pkgs.lib.optionalAttrs (registry != null) {GROUP_DEFAULT_REGISTRY = registry;};
   text = builtins.readFile ./group.sh;
 }
