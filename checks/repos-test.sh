@@ -699,6 +699,205 @@ check "deep: the deepest refusal holds back every level above it" [ "$code" -eq 
 check "deep: ...and neither remote changed" [ "$(git --git-dir="$root/d-top.git" rev-parse main)" = "$top_before" ] '&&' \
   [ "$(git --git-dir="$root/d-mid.git" rev-parse main)" = "$mid_before" ]
 
+# Pins of members kept like clones (`repos bump`, `repos push --bump`). k/top
+# holds mid, which holds leaf, each cloned in place (its .git a directory) and
+# kept (`ignore = all`, `update = none`), the `group` layout; mid also holds
+# plain, an ordinary submodule, never touched. A pin is read with `git ls-tree`
+# and what a commit touched with `diff-tree --ignore-submodules=none`: with
+# `ignore = all`, `git show` and plain `diff-tree` hide a pin change.
+for p in leaf plain mid top; do
+  git init -q --bare "$root/k-$p.git"
+  git clone -q "$root/k-$p.git" "$root/seed-k-$p" 2>/dev/null
+  commit "$root/seed-k-$p" f "1" "one"
+  git -C "$root/seed-k-$p" push -q origin main
+done
+mkdir -p "$g/k"
+K=$g/k/top
+git clone -q "$root/k-top.git" "$K"
+git clone -q "$root/k-mid.git" "$K/mid"
+git clone -q "$root/k-leaf.git" "$K/mid/leaf"
+git clone -q "$root/k-plain.git" "$K/mid/plain"
+keep() { # keep DIR NAME: mark the submodule NAME of DIR kept like a clone
+  git -C "$1" config -f .gitmodules "submodule.$2.ignore" all
+  git -C "$1" config -f .gitmodules "submodule.$2.update" none
+  git -C "$1" add .gitmodules
+}
+git -C "$K/mid" submodule add -q "$root/k-leaf.git" leaf
+git -C "$K/mid" submodule add -q "$root/k-plain.git" plain
+keep "$K/mid" leaf
+git -C "$K/mid" commit -q -m "members"
+git -C "$K/mid" push -q origin main
+git -C "$K" submodule add -q "$root/k-mid.git" mid
+keep "$K" mid
+git -C "$K" commit -q -m "members"
+git -C "$K" push -q origin main
+kb() { REPOS_OWNERS='["k"]' REPOS_NESTED='["k/top"]' "$@"; }
+pin() { git -C "$1" ls-tree HEAD -- "$2" | awk '{ print $3 }'; } # pin DIR PATH
+head_of() { git -C "$1" rev-parse HEAD; }
+short_of() { git -C "$1" rev-parse --short HEAD; }
+touched() { git -C "$1" diff-tree -r --name-only --no-commit-id --ignore-submodules=none HEAD~1 HEAD | paste -sd,; }
+remote_pin() { git --git-dir="$root/k-$1.git" ls-tree main -- "$2" | awk '{ print $3 }'; }
+leaf_commit() { # a new leaf commit, pushed unless told not to
+  commit "$K/mid/leaf" k "$1" "leaf: $1"
+  [ "${2:-}" = unpushed ] || git -C "$K/mid/leaf" push -q origin main
+}
+leaf_commit a
+mid_before=$(head_of "$K/mid")
+out=$(kb repos bump k/top/mid 2>&1)
+code=$?
+printf '%s\n' "$out" | sed 's/^/      /'
+check "bump: records a pushed member head, exit 0" [ "$code" -eq 0 ] '&&' \
+  has "k/top/mid: recorded leaf at $(short_of "$K/mid/leaf")" '&&' \
+  [ "$(pin "$K/mid" leaf)" = "$(head_of "$K/mid/leaf")" ]
+check "bump: ...in one commit of that path alone" [ "$(git -C "$K/mid" rev-list --count "$mid_before..HEAD")" = 1 ] '&&' \
+  [ "$(touched "$K/mid")" = leaf ] '&&' \
+  [ "$(git -C "$K/mid" log -1 --format=%s)" = "chore: bump leaf to $(short_of "$K/mid/leaf")" ]
+check "bump: ...and the group is left clean" [ -z "$(git -C "$K/mid" status --porcelain --ignore-submodules=all)" ]
+check "bump: no git hint about skipping a submodule" not grep -q "Skipping submodule" <<<"$out"
+top_before=$(head_of "$K")
+out=$(kb repos bump k/top 2>&1)
+code=$?
+check "bump: a member head not on a remote is not recorded, exit 0" [ "$code" -eq 0 ] '&&' \
+  [ "$out" = "k/top: mid: not recorded: its head is not on a remote yet" ] '&&' [ "$(head_of "$K")" = "$top_before" ]
+mid_before=$(head_of "$K/mid")
+out=$(kb repos bump k/top/mid 2>&1)
+check "bump: a second run records nothing" [ -z "$out" ] '&&' [ "$(head_of "$K/mid")" = "$mid_before" ]
+leaf_commit b
+out=$(kb repos bump --dry-run k/top/mid 2>&1)
+check "bump: --dry-run says what it would record and commits nothing" \
+  [ "$out" = "k/top/mid: would record leaf at $(short_of "$K/mid/leaf")" ] '&&' [ "$(head_of "$K/mid")" = "$mid_before" ]
+# A member committed but not pushed yet: left, and recorded once pushed.
+leaf_commit c unpushed
+out=$(kb repos bump k/top/mid 2>&1)
+check "bump: an unpushed member head is left" [ "$out" = "k/top/mid: leaf: not recorded: its head is not on a remote yet" ] '&&' \
+  [ "$(head_of "$K/mid")" = "$mid_before" ]
+git -C "$K/mid/leaf" push -q origin main
+# A staged file and a changed file in the group: the bump commit takes the
+# member's path only, and both stay as they were.
+echo s >"$K/mid/staged"
+git -C "$K/mid" add staged
+echo changed >"$K/mid/f"
+out=$(kb repos bump k/top/mid 2>&1)
+check "bump: with other work in the group, only the member is committed" \
+  has "k/top/mid: recorded leaf at $(short_of "$K/mid/leaf")" '&&' [ "$(touched "$K/mid")" = leaf ] '&&' \
+  [ "$(git -C "$K/mid" diff --cached --name-only)" = staged ] '&&' [ "$(git -C "$K/mid" diff --name-only)" = f ]
+git -C "$K/mid" rm -q --cached staged
+rm "$K/mid/staged"
+git -C "$K/mid" checkout -q -- f
+# An ordinary submodule (not kept) is never touched, even when it moved on.
+commit "$K/mid/plain" g "1" "plain: new"
+git -C "$K/mid/plain" push -q origin main
+plain_pin=$(pin "$K/mid" plain)
+out=$(kb repos bump k/top/mid 2>&1)
+check "bump: a submodule that is not kept is left alone" [ -z "$out" ] '&&' [ "$(pin "$K/mid" plain)" = "$plain_pin" ]
+git -C "$K/mid/plain" reset -q --hard "$plain_pin"
+# A member head that does not follow the recorded commit is refused.
+leaf_pin=$(pin "$K/mid" leaf)
+git -C "$K/mid/leaf" reset -q --hard HEAD~1
+mid_before=$(head_of "$K/mid")
+out=$(kb repos bump k/top/mid 2>&1)
+code=$?
+check "bump: a head that does not follow the recorded commit is refused (3)" [ "$code" -eq 3 ] '&&' \
+  [ "$out" = "k/top/mid: leaf: not recorded: its head does not follow the recorded commit" ] '&&' \
+  [ "$(head_of "$K/mid")" = "$mid_before" ] '&&' [ "$(pin "$K/mid" leaf)" = "$leaf_pin" ]
+git -C "$K/mid/leaf" reset -q --hard origin/main
+# A group in the middle of a merge, or on no branch, and a member on no branch:
+# skipped with a line, nothing committed.
+leaf_commit d
+mid_before=$(head_of "$K/mid")
+head_of "$K/mid" >"$K/mid/.git/MERGE_HEAD"
+out=$(kb repos bump k/top/mid 2>&1)
+code=$?
+rm "$K/mid/.git/MERGE_HEAD"
+check "bump: a group in the middle of a merge is skipped" [ "$code" -eq 0 ] '&&' \
+  [ "$out" = "k/top/mid: not bumped: it is in the middle of a merge" ] '&&' [ "$(head_of "$K/mid")" = "$mid_before" ]
+git -C "$K/mid" switch -q --detach
+out=$(kb repos bump k/top/mid 2>&1)
+git -C "$K/mid" switch -q main
+check "bump: a group on no branch is skipped" [ "$out" = "k/top/mid: not bumped: it is not on a branch" ] '&&' \
+  [ "$(head_of "$K/mid")" = "$mid_before" ]
+git -C "$K/mid/leaf" switch -q --detach
+out=$(kb repos bump k/top/mid 2>&1)
+git -C "$K/mid/leaf" switch -q main
+check "bump: a member on no branch is not recorded" [ "$out" = "k/top/mid: leaf: not recorded: it is not on a branch" ]
+# A second machine's clone of the whole tree, made now, for the two-machine
+# case at the end.
+B=$root/kb/k/top
+git clone -q "$root/k-top.git" "$B"
+git clone -q "$root/k-mid.git" "$B/mid"
+git clone -q "$root/k-leaf.git" "$B/mid/leaf"
+git clone -q "$root/k-plain.git" "$B/mid/plain"
+# Off by default: a push does not bump.
+leaf_commit e unpushed
+mid_before=$(head_of "$K/mid")
+out=$(kb repos push k/top 2>&1)
+check "bump: off by default, push records nothing" has "k/top/mid/leaf: main: pushed 1" '&&' \
+  not grep -q "recorded" <<<"$out"
+check "bump: ...and the group stays as it was" [ "$(head_of "$K/mid")" = "$mid_before" ]
+leaf_commit f unpushed
+out=$(REPOS_BUMP=true kb repos push --no-bump k/top 2>&1)
+check "bump: --no-bump overrides REPOS_BUMP" [ "$(head_of "$K/mid")" = "$mid_before" ] '&&' not grep -q "recorded" <<<"$out"
+# The whole way, in one push: leaf goes up, mid records it and goes up, top
+# records mid and goes up, in that order.
+leaf_commit g unpushed
+out=$(kb repos push --bump k/top 2>&1)
+code=$?
+printf '%s\n' "$out" | sed 's/^/      /'
+at() { grep -n -x -- "$1" <<<"$out" | head -n 1 | cut -d: -f1; }
+l_pushed="k/top/mid/leaf: main: pushed 1"
+m_rec="k/top/mid: recorded leaf at $(short_of "$K/mid/leaf")"
+t_rec="k/top: recorded mid at $(short_of "$K/mid")"
+check "bump: push --bump, exit 0, every level recorded and pushed" [ "$code" -eq 0 ] '&&' \
+  has "$l_pushed" '&&' has "$m_rec" '&&' has "k/top/mid: main: pushed 1" '&&' has "$t_rec" '&&' has "k/top: main: pushed 1"
+check "bump: ...in order: leaf pushed, mid records, mid pushed, top records, top pushed" \
+  [ "$(at "$l_pushed")" -lt "$(at "$m_rec")" ] '&&' [ "$(at "$m_rec")" -lt "$(at "k/top/mid: main: pushed 1")" ] '&&' \
+  [ "$(at "k/top/mid: main: pushed 1")" -lt "$(at "$t_rec")" ] '&&' [ "$(at "$t_rec")" -lt "$(at "k/top: main: pushed 1")" ]
+check "bump: ...and each remote records the next one's pushed head" \
+  [ "$(remote_pin mid leaf)" = "$(git --git-dir="$root/k-leaf.git" rev-parse main)" ] '&&' \
+  [ "$(remote_pin top mid)" = "$(git --git-dir="$root/k-mid.git" rev-parse main)" ]
+out=$(kb repos push --bump k/top 2>&1)
+check "bump: a second push has nothing to do" not grep -q "recorded" <<<"$out" '&&' has "k/top: nothing to push"
+# REPOS_BUMP and the config file turn it on as well.
+leaf_commit h unpushed
+out=$(REPOS_BUMP=true kb repos push k/top/mid 2>&1)
+check "bump: REPOS_BUMP=true turns it on" has "k/top/mid: recorded leaf at $(short_of "$K/mid/leaf")"
+printf '{"root":"%s","owners":["k"],"nested":["k/top"],"bump":true}\n' "$g" >"$root/bump-config.json"
+out=$(REPOS_CONFIG=$root/bump-config.json repos push k/top 2>&1)
+check "bump: the config file turns it on" has "k/top: recorded mid at $(short_of "$K/mid")" '&&' has "k/top: main: pushed 1"
+# leaf's own push is refused (its remote has a conflicting commit): nothing
+# above it records it, and neither remote above it changes.
+git -C "$root/seed-k-leaf" pull -q --no-rebase 2>/dev/null
+commit "$root/seed-k-leaf" k "remote" "leaf: remote"
+git -C "$root/seed-k-leaf" push -q origin main
+leaf_commit local unpushed
+top_before=$(git --git-dir="$root/k-top.git" rev-parse main)
+mid_before=$(git --git-dir="$root/k-mid.git" rev-parse main)
+out=$(kb repos push --bump k/top 2>&1)
+code=$?
+printf '%s\n' "$out" | sed 's/^/      /'
+check "bump: a member whose push is refused is not recorded above it" [ "$code" -eq 3 ] '&&' \
+  has "k/top/mid/leaf: main: not pushed: diverged from origin/main, and merging it conflicts in 1 file(s)" '&&' \
+  has "k/top/mid: leaf: not recorded: its head is not on a remote yet" '&&' has "k/top/mid: nothing to push" '&&' \
+  has "k/top: nothing to push"
+check "bump: ...and no remote above it changed" [ "$(git --git-dir="$root/k-top.git" rev-parse main)" = "$top_before" ] '&&' \
+  [ "$(git --git-dir="$root/k-mid.git" rev-parse main)" = "$mid_before" ]
+git -C "$K/mid/leaf" reset -q --hard origin/main
+kb repos push --bump k/top >/dev/null 2>&1
+# Two machines carrying leaf. B's clone was made earlier and has not pulled mid
+# or top since. B pulls leaf, commits on top of it and pushes: its groups'
+# records diverge from the remotes', and the merge keeps the newer pin.
+git -C "$B/mid/leaf" pull -q --ff-only
+commit "$B/mid/leaf" k "from B" "leaf: from B"
+out=$(REPOS_ROOT=$root/kb kb repos push --bump k/top 2>&1)
+code=$?
+printf '%s\n' "$out" | sed 's/^/      /'
+check "bump: another machine's push, diverged groups merged, exit 0" [ "$code" -eq 0 ] '&&' \
+  has "k/top/mid/leaf: main: pushed 1" '&&' has "k/top/mid: recorded leaf at $(short_of "$B/mid/leaf")" '&&' \
+  has "k/top/mid: main: merged origin/main, pushed 2" '&&' has "k/top: main: merged origin/main, pushed 2"
+check "bump: ...each remote records the newest pushed head" \
+  [ "$(remote_pin mid leaf)" = "$(head_of "$B/mid/leaf")" ] '&&' \
+  [ "$(remote_pin top mid)" = "$(git --git-dir="$root/k-mid.git" rev-parse main)" ]
+
 repos nonsense >/dev/null 2>&1
 check "unknown command is usage (64)" [ $? -eq 64 ]
 

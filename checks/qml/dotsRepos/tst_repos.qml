@@ -288,6 +288,23 @@ TestCase {
         compare(JSON.stringify(ToastService.warnings), JSON.stringify(["Nothing to push; not pushed: me/forest"]));
         compare(ToastService.details[0], "me/forest: fetch failed: could not read from remote");
     }
+    function test_push_all_with_bump_lines() {
+        // Recorded pins and the informational "not recorded" lines change no count.
+        Proc.nextOut = "me/dots/sub: main: pushed 1\nme/dots: recorded sub at abc1234\nme/dots: main: pushed 1\n"
+            + "me/forest: leaf: not recorded: its head is not on a remote yet\nme/forest: nothing to push\n";
+        clickCentre(icons("upload").filter(i => i.parent && i.parent.width === 32)[0]); wait(30);
+        compare(JSON.stringify(ToastService.infos), JSON.stringify(["Pushed 2 branches"]));
+        compare(ToastService.warnings.length, 0);
+        compare(ToastService.errors.length, 0);
+    }
+    function test_push_all_with_a_refused_bump_names_the_repository() {
+        Proc.nextExit = 3;
+        Proc.nextOut = "me/dots: sub: not recorded: its head does not follow the recorded commit\nme/dots: nothing to push\n";
+        clickCentre(icons("upload").filter(i => i.parent && i.parent.width === 32)[0]); wait(30);
+        compare(ToastService.errors.length, 0);
+        compare(JSON.stringify(ToastService.warnings), JSON.stringify(["Nothing to push; not pushed: me/dots"]));
+        compare(ToastService.details[0], "me/dots: sub: not recorded: its head does not follow the recorded commit");
+    }
 
     function test_open_and_terminal_do_not_recheck() {
         open("dots");
