@@ -827,11 +827,12 @@ git clone -q "$root/k-top.git" "$B"
 git clone -q "$root/k-mid.git" "$B/mid"
 git clone -q "$root/k-leaf.git" "$B/mid/leaf"
 git clone -q "$root/k-plain.git" "$B/mid/plain"
-# Off by default: a push does not bump.
+# Off without configuration (the package built with no arguments, as this
+# check uses it; the dots.repos.bump option is on by default): no bump.
 leaf_commit e unpushed
 mid_before=$(head_of "$K/mid")
 out=$(kb repos push k/top 2>&1)
-check "bump: off by default, push records nothing" has "k/top/mid/leaf: main: pushed 1" '&&' \
+check "bump: off without configuration, push records nothing" has "k/top/mid/leaf: main: pushed 1" '&&' \
   not grep -q "recorded" <<<"$out"
 check "bump: ...and the group stays as it was" [ "$(head_of "$K/mid")" = "$mid_before" ]
 leaf_commit f unpushed

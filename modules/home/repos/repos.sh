@@ -101,7 +101,8 @@
 # maps), REPOS_EXCLUDE, REPOS_OWNERS, REPOS_NESTED and REPOS_NESTED_OWNERS (JSON
 # lists) and REPOS_BUMP (true or false) override its fields, and `push
 # --bump`/`--no-bump` overrides both. Without either, the root is
-# ~/Documents/git and a push does not bump.
+# ~/Documents/git and a push does not bump (the dots.repos.bump option, on by
+# default, writes `bump: true` into the file).
 #
 # Exit codes: 0 done, 2 a repository or branch was not found, 3 git refused
 # (unmerged branch, dirty worktree, failed fetch, a pull that could not
