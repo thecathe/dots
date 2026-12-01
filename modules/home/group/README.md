@@ -1,0 +1,72 @@
+# group
+
+A *group* is a git repository whose members are other repositories. Each member is recorded as a submodule but kept
+like an ordinary clone: it has its own `.git` directory, stays on its branch, and has `ignore = all` and `update = none`
+in `.gitmodules`, so git neither shows its commits as changes in the group nor moves it. Groups nest. `group` is the one
+tool for them, a wrapper over git's own submodule machinery, so that `git submodule init`, `update` or `add` are never
+needed by hand. `repos` (the module next door) lists, pulls and pushes what is checked out; `group` calls it for the
+whole-group actions.
+
+Enable it with `dots.group.enable = true`; `group --help` is the short reference, the header of `group.sh` the long one.
+
+## What a group holds
+
+| Entry in `.gitmodules` | What it is | Pin (recorded commit) |
+|---|---|---|
+| `[submodule "NAME"]` | a member: a repository with a remote, cloned in place | yes, moved by `repos push` once its head is pushed |
+| `[local "NAME"]` (`path =`) | a local-only member: no remote, on this machine only; the group's `.gitignore` hides it | no |
+| `[reference "NAME"]` (`url =`) | a repository that lives in another group (or none): this group points at it | no |
+
+git reads only the `submodule` sections; the other two are `group`'s own, so a clone made by plain git is not confused by
+them.
+
+## Which members a machine carries
+
+The choice is git's own `submodule.<name>.active`, in the group's `.git/config`. With a *store* (`dots.group.store`, in
+practice the hosts flake, with `dots.group.storeFile = "{host}/groups.conf"`), each host's choice is also kept in a file
+of its own, in git-config syntax:
+
+```ini
+[group "thecathe/latex"]
+	carry = papers
+	carry = projects
+```
+
+`select` and `deselect` change both and commit that file alone (one commit per change, nothing else swept in; a store
+in the middle of a merge or a rebase is written, not committed, and `group` says so). `sync` makes git's state what the
+file says, and clones what is selected but not here; `sync -r` restores a whole tree on a new machine. Nix never reads
+the file, so a change needs no rebuild.
+
+## Commands
+
+| Command | Does |
+|---|---|
+| `group [status] [-r] [-a] [--json]` | the tree: members, local-only members and references; with `-r` the groups under it; `-a` asks remotes about pins of members not here |
+| `group select NAME...` / `deselect NAME...` | carry a member here, or not (nothing is deleted) |
+| `group sync [-r]` | clone what is selected and missing, put detached members back on their branch |
+| `group record [-r]` / `hosts` | write this machine's choice to the store / show every host's |
+| `group add SOURCE [PATH]` | add a member: a url (cloned in), a clone elsewhere on this machine (moved in, with the worktrees beside it), or an ordinary submodule of the group (kept like a clone from now on) |
+| `group add --local DIR [PATH]` | add a clone with no remote as a local-only member |
+| `group add --reference SOURCE` | point at a repository elsewhere: a clone (its origin), `OWNER/NAME` (GitHub) or a url |
+| `group remove NAME [--to DIR \| --drop]` | take an entry out; a clone here moves to DIR, or is deleted when all of it is on a remote |
+| `group drop NAME...` | deselect a member and delete its checkout (only when all of it is on a remote) |
+| `group new DIR` | an empty group; inside a group it becomes a local-only member of it |
+| `group publish [--public] [--owner O] [--name N] [DIR]` | create its GitHub repository (private by default), push it; a local-only member becomes a member |
+| `group move SRC DEST` | move a repository into, out of or between groups, and list where it is still named by its old place (`dots.group.mentions`) |
+| `group push \| pull \| fetch` | the whole group through `repos --only`: everything checked out under it, what its references point at, and the groups that hold those (they record the pushed heads) |
+
+Every command that changes something takes `-n`/`--dry-run`, commits what it changes (one commit per repository, of
+those paths alone), and never pushes, except `publish` and `push`. A group on no branch or in the middle of an
+operation is left alone. Run again after an interruption, a command skips what is done.
+
+## Things to know
+
+- **Moving a repository changes its path**: `move` repairs worktrees and says so for `direnv`, and lists the lines
+  in `dots.group.mentions` (hosts, the workspaces manifest, the devlog registry) that still name the old place; editor
+  workspaces and anything else keyed by the path need updating by hand.
+- **Deleting a group's directory deletes its members**, unpushed work included. `drop` and `remove --drop` check
+  first; a plain `rm` does not.
+- **Pushing a group can commit to another**: a reference's home group records the referenced repository's new head.
+  `group push -n` shows every repository it would touch.
+- **References are found through `repos where`**, which looks at the repositories `repos` lists (its owner filter
+  applies).
