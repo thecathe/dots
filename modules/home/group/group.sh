@@ -18,9 +18,33 @@
 #   group record [-r] [DIR]              write what this machine carries into the store
 #   group hosts [DIR]                    what each host in the store carries in this group
 #
+# Changing the tree (each with -n/--dry-run, each committing what it changes,
+# one commit per repository, of those paths alone; see "changing the tree"):
+#   group add SOURCE [PATH]              a member: SOURCE a url (cloned in), a clone on this
+#                                        machine (moved in, its worktrees beside it too), or an
+#                                        ordinary submodule of the group (kept like a clone now)
+#   group add --local DIR [PATH]         a member with no remote, here only (no pin)
+#   group add --reference SOURCE         point at a repository that lives elsewhere (a clone,
+#                                        OWNER/NAME on GitHub, or a url)
+#   group remove NAME [--to DIR|--drop]  take an entry out; a clone here moves to DIR, or is
+#                                        deleted when all of it is on a remote
+#   group drop NAME...                   deselect and delete the checkout (all of it on a remote)
+#   group new DIR                        an empty group (in a group: a local-only member of it)
+#   group publish [--public] [--owner O] [--name N] [DIR]
+#                                        its GitHub repository (private by default), pushed;
+#                                        a local-only member becomes a member
+#   group move SRC DEST                  a repository to another place, in or out of groups,
+#                                        and where it is still named by its old place
+#
+# Acting on a whole group, through `repos` (with -n/--dry-run, what it covers):
+#   group push|pull|fetch [DIR]          the group, everything checked out under it, what its
+#                                        references point at, and the groups that hold those
+#
 # The store (GROUP_STORE, `dots.group.store`) is a directory, in practice a
-# private repository of its own, that keeps each host's choice: one file per
-# host, hosts/<host>.conf, in git-config syntax,
+# private repository (the hosts flake, whose Nix never reads the file), that
+# keeps each host's choice: one file per host, at GROUP_STORE_FILE in it
+# (`dots.group.storeFile`, `{host}` standing for the host's name; by default
+# hosts/{host}.conf), in git-config syntax,
 #
 #     [group "thecathe/latex"]
 #         carry = papers
@@ -30,10 +54,18 @@
 # its origin's url (its path under $HOME without one). A host writes only its
 # own file, so two hosts never conflict: `select` and `deselect` change git's
 # state and this file together and commit the file alone (`repos push`
-# publishes it); `sync` makes git's state what the file says for every group it
-# has a section for (the file wins) and leaves the others as they are; `status`
-# says where the two differ; `record` writes git's state to the file. Without a
-# store, `group` works from git's state alone.
+# publishes it; a store on no branch, or in the middle of a merge or a rebase,
+# is written but not committed, and says so); `sync` makes git's state what the
+# file says for every group it has a section for (the file wins) and leaves the
+# others as they are; `status` says where the two differ; `record` writes git's
+# state to the file. Without a store, `group` works from git's state alone.
+#
+# Besides its members, a group's .gitmodules may hold two kinds of entry that
+# git itself never reads, and which record no commit: `[local "NAME"] path =`
+# a local-only member (no remote; it lives on this machine only, and the
+# group's .gitignore hides it), and `[reference "NAME"] url =` a repository
+# that lives in another group (`status` says where its clone is here, found
+# through `repos where`).
 #
 # Pins: a group records the exact commit of each member (its pin), and with
 # members kept like clones git never shows that the member has moved on. So
@@ -54,8 +86,9 @@
 # --recurse-submodules=<pathspec>` and `git submodule status` already honour.
 # A member counts as selected the way git decides it: its own `active`, else
 # the `submodule.active` pathspecs, else a url recorded by `git submodule
-# init`. `group` never deletes a checkout and never pushes; `repos` does the
-# pulling and pushing, in the right order.
+# init`. `group` deletes a checkout only when asked (`drop`, `remove --drop`)
+# and only when all of it is on a remote, and pushes only when asked (`push`,
+# `publish`); `repos` does the pulling and pushing, in the right order.
 #
 # Exit codes: 0 done, 1 something was refused or failed (each said why), 2 a
 # group or member was not found, 64 bad usage.
@@ -70,7 +103,13 @@ export GIT_SSH_COMMAND=${GIT_SSH_COMMAND:-"ssh -o BatchMode=yes"}
 # The store and this host's name; GROUP_DEFAULT_* are what the package was built
 # with, GROUP_* in the environment override them.
 store=${GROUP_STORE:-${GROUP_DEFAULT_STORE:-}}
+store_file=${GROUP_STORE_FILE:-${GROUP_DEFAULT_STORE_FILE:-"hosts/{host}.conf"}}
 host=${GROUP_HOST:-${GROUP_DEFAULT_HOST:-}}
+# The `repos` to call (references, group actions), its root, and the places
+# `move` searches for a moved repository's old path (one per line).
+repos_cmd=${GROUP_REPOS:-${GROUP_DEFAULT_REPOS:-repos}}
+repos_root=${GROUP_REPOS_ROOT:-${GROUP_DEFAULT_REPOS_ROOT:-$HOME/Documents/git}}
+mention_places=${GROUP_MENTIONS:-${GROUP_DEFAULT_MENTIONS:-}}
 [ -n "$host" ] || host=$(uname -n)
 
 usage() {
@@ -81,8 +120,18 @@ usage: group [-C DIR] [status] [-r] [-a] [--json] the group's members, with -r t
        group [-C DIR] sync [-r]                clone every selected member that is not here
        group [-C DIR] record [-r]              write what this machine carries into the store
        group [-C DIR] hosts                    what each host in the store carries in this group
+       group [-C DIR] add [-n] [--local|--reference] [--name N] [--branch B] SOURCE [PATH]
+                                               add a member (url, clone, or a submodule to keep), a
+                                               local-only one, or a reference
+       group [-C DIR] remove [-n] NAME [--to DIR|--drop]  take an entry out of the group
+       group [-C DIR] drop [-n] NAME...        deselect and delete the checkout (all of it pushed)
+       group new [-n] DIR                      an empty group
+       group publish [-n] [--public] [--owner O] [--name N] [DIR]  its GitHub repository, pushed
+       group move [-n] SRC DEST                move a repository in, out of or between groups
+       group [-C DIR] push|pull|fetch [-n]     the whole group, its references and what holds them
 NAME is a member's path, or its name in .gitmodules; `papers/survey-beam` goes through the member `papers`.
-The store is GROUP_STORE (dots.group.store); this host is GROUP_HOST, else its hostname.
+The store is GROUP_STORE (dots.group.store), this host's file in it GROUP_STORE_FILE ({host}: the host,
+default hosts/{host}.conf); this host is GROUP_HOST, else its hostname.
 EOF
   exit 64
 }
@@ -98,8 +147,62 @@ members() {
     sed -E 's/^submodule\.(.*)\.path (.*)$/\1\t\2/'
 }
 gm() { git -C "$1" config -f .gitmodules --get "submodule.$2.$3" 2>/dev/null; } # gm GROUPDIR NAME KEY
-is_group() { [ -f "$1/.gitmodules" ] && [ -n "$(members "$1")" ]; }
+
+# The two other kinds of entry, in .gitmodules sections that git itself never
+# reads (it reads `submodule.*` alone), so they record no commit (no pin):
+#   [local "NAME"]      path = PATH   a member with no remote: it lives here
+#                                     only, and the group's .gitignore hides it
+#   [reference "NAME"]  url = URL     a repository that lives in another group
+#                                     (or none): this group points at it
+# locals GROUPDIR: "name<TAB>path"; references GROUPDIR: "name<TAB>url".
+locals() {
+  git -C "$1" config -f .gitmodules --get-regexp '^local\..*\.path$' 2>/dev/null |
+    sed -E 's/^local\.(.*)\.path (.*)$/\1\t\2/'
+}
+references() {
+  git -C "$1" config -f .gitmodules --get-regexp '^reference\..*\.url$' 2>/dev/null |
+    sed -E 's/^reference\.(.*)\.url (.*)$/\1\t\2/'
+}
+is_group() { [ -f "$1/.gitmodules" ] && [ -n "$(members "$1")$(locals "$1")$(references "$1")" ]; }
 present() { [ -e "$1/.git" ]; } # present DIR: a repository is checked out there
+
+# url_key URL: the owner and name in a url, whatever its form (the last two
+# parts), as the store names groups and a reference names its repository.
+url_key() { sed -E 's#(\.git)?/*$##' <<<"$1" | awk -F'[/:]' 'NF >= 2 { print $(NF - 1) "/" $NF }'; }
+
+# find_home KEY: the directory of the clone on this machine whose origin is KEY,
+# asked of `repos where` (GROUP_REPOS, default `repos`); nothing when there is
+# none, or no `repos`.
+find_home() {
+  "$repos_cmd" where "$1" 2>/dev/null | head -n 1 | cut -f2
+}
+
+# shellcheck disable=SC2088 # a literal ~, for the eye
+tilde() { # tilde PATH: PATH with $HOME shown as ~
+  case $1 in
+    "$HOME") printf '~' ;;
+    "$HOME"/*) printf '~/%s' "${1#"$HOME"/}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# busy DIR: say why the repository at DIR cannot take a commit from `group`
+# (on no branch; in the middle of a merge, a rebase, a cherry-pick or a revert)
+# and succeed; fail when it can.
+busy() {
+  local p
+  if ! git -C "$1" symbolic-ref -q HEAD >/dev/null; then
+    echo "it is on no branch"
+    return 0
+  fi
+  for p in MERGE_HEAD rebase-merge rebase-apply CHERRY_PICK_HEAD REVERT_HEAD; do
+    if [ -e "$(git -C "$1" rev-parse --path-format=absolute --git-path "$p")" ]; then
+      echo "it is in the middle of an operation ($p)"
+      return 0
+    fi
+  done
+  return 1
+}
 
 # is_active GROUPDIR NAME PATH: whether git counts the member as selected: its
 # own `active`, else the `submodule.active` pathspecs (which then decide alone),
@@ -127,7 +230,8 @@ is_active() {
 # --- the store: what each host carries, kept apart from git's own state ---------
 
 store_on() { [ -n "$store" ]; }
-store_path() { printf '%s/hosts/%s.conf\n' "$store" "$host"; }
+store_rel() { printf '%s\n' "${store_file//\{host\}/$host}"; } # this host's file, as a path in the store
+store_path() { printf '%s/%s\n' "$store" "$(store_rel)"; }
 
 # group_key GROUPDIR: how the store names a group: the owner and name from its
 # origin's url, whatever the url's form (the last two parts), else its path under
@@ -136,7 +240,7 @@ group_key() {
   local url k
   url=$(git -C "$1" config --get remote.origin.url 2>/dev/null)
   if [ -n "$url" ]; then
-    k=$(sed -E 's#(\.git)?/*$##' <<<"$url" | awk -F'[/:]' 'NF >= 2 { print $(NF - 1) "/" $NF }')
+    k=$(url_key "$url")
     if [ -n "$k" ]; then
       printf '%s\n' "$k"
       return
@@ -170,10 +274,18 @@ store_set() {
 }
 
 # store_commit MESSAGE: commit this host's file, and only it, when the store is a
-# git repository and the file changed.
+# git repository and the file changed. The store may have work of its own going
+# on (the hosts flake): on no branch, or in the middle of a merge, a rebase, a
+# cherry-pick or a revert, the file is left written and uncommitted, and that
+# is said.
 store_commit() {
-  local rel=hosts/$host.conf
+  local rel why
+  rel=$(store_rel)
   [ -e "$store/.git" ] || return 0
+  if why=$(busy "$store"); then
+    echo "group: $store: $why: $rel is written, not committed" >&2
+    return 0
+  fi
   git -C "$store" add -- "$rel" 2>/dev/null
   git -C "$store" diff --cached --quiet -- "$rel" && return 0
   git -C "$store" commit -q -m "$1" -- "$rel"
@@ -189,7 +301,7 @@ store_note_choice() {
     echo "group: could not write $(store_path)" >&2
     return 1
   fi
-  if ! store_commit "$host: $verb $2 in $key"; then
+  if ! store_commit "chore(groups): $host: $verb $2 in $key"; then
     echo "group: could not commit $(store_path)" >&2
     return 1
   fi
@@ -329,7 +441,38 @@ pin_json() {
     '{recorded: $rec, head: (if $head == "" then null else $head end), source: $source, state: $state, pushed: $pushed}'
 }
 
-# member_json GROUPDIR NAME PATH RECURSIVE: one member, as JSON.
+# checkout_json DIR RECURSIVE: what is checked out at DIR, as the JSON fields
+# every kind of member shares: its branch (or detached commit), changed paths,
+# how far it is ahead and behind its upstream, and whether it is a group (with
+# RECURSIVE, its members and its store state too).
+checkout_json() {
+  local dir=$1 rec=$2 head detached=false dirty ahead=null behind=null counts sub=null isgroup=false storej=null
+  head=$(git -C "$dir" symbolic-ref --short -q HEAD) || {
+    detached=true
+    head=$(git -C "$dir" rev-parse --short HEAD 2>/dev/null || echo "?")
+  }
+  dirty=$(git -C "$dir" --no-optional-locks status --porcelain 2>/dev/null | grep -c . || true)
+  if counts=$(git -C "$dir" rev-list --left-right --count '@{u}...HEAD' 2>/dev/null); then
+    behind=${counts%%[[:space:]]*}
+    ahead=${counts##*[[:space:]]}
+  fi
+  if is_group "$dir"; then
+    isgroup=true
+    if [ "$rec" = true ]; then
+      sub=$(members_json "$dir" "$rec")
+      storej=$(group_store_json "$dir")
+    fi
+  fi
+  jq -n -c --arg head "$head" --argjson detached "$detached" --argjson dirty "$dirty" \
+    --argjson ahead "$ahead" --argjson behind "$behind" --argjson isgroup "$isgroup" \
+    --argjson members "$sub" --argjson store "$storej" \
+    '{head: $head, detached: $detached, dirty: $dirty, ahead: $ahead, behind: $behind,
+      group: $isgroup, members: $members, store: $store}'
+}
+# What a member that is not checked out has instead.
+absent_json='{"head":null,"detached":false,"dirty":0,"ahead":null,"behind":null,"group":false,"members":null,"store":null}'
+
+# member_json GROUPDIR NAME PATH RECURSIVE: one member (a submodule), as JSON.
 member_json() {
   local gd=$1 name=$2 path=$3 rec=$4 dir url branch ignore update
   dir=$gd/$path
@@ -350,52 +493,68 @@ member_json() {
   else
     state="off"
   fi
-  local head="" detached=false dirty=0 ahead=null behind=null counts sub=null isgroup=false storej=null pinj=null
+  local pinj=null co=$absent_json
   if [ "$ignore" = all ] && [ "$update" = none ]; then
     pinj=$(pin_json "$gd" "$name" "$path")
   fi
-  if [ "$here" = true ]; then
-    head=$(git -C "$dir" symbolic-ref --short -q HEAD) || {
-      detached=true
-      head=$(git -C "$dir" rev-parse --short HEAD 2>/dev/null || echo "?")
-    }
-    dirty=$(git -C "$dir" --no-optional-locks status --porcelain 2>/dev/null | grep -c . || true)
-    if counts=$(git -C "$dir" rev-list --left-right --count '@{u}...HEAD' 2>/dev/null); then
-      behind=${counts%%[[:space:]]*}
-      ahead=${counts##*[[:space:]]}
-    fi
-    if is_group "$dir"; then
-      isgroup=true
-      if [ "$rec" = true ]; then
-        sub=$(members_json "$dir" "$rec")
-        storej=$(group_store_json "$dir")
-      fi
-    fi
-  fi
+  [ "$here" = false ] || co=$(checkout_json "$dir" "$rec")
   jq -n -c --arg name "$name" --arg path "$path" --arg url "$url" --arg branch "$branch" \
-    --arg ignore "$ignore" --arg update "$update" --arg state "$state" --arg head "$head" \
-    --argjson selected "$selected" --argjson here "$here" --argjson detached "$detached" \
-    --argjson dirty "$dirty" --argjson ahead "$ahead" --argjson behind "$behind" \
-    --argjson isgroup "$isgroup" --argjson members "$sub" --argjson store "$storej" --argjson pin "$pinj" '{
-      name: $name, path: $path,
+    --arg ignore "$ignore" --arg update "$update" --arg state "$state" \
+    --argjson selected "$selected" --argjson here "$here" --argjson co "$co" --argjson pin "$pinj" '{
+      name: $name, kind: "member", path: $path,
       url: (if $url == "" then null else $url end),
       branch: (if $branch == "" then null else $branch end),
       selected: $selected, present: $here, state: $state,
       kept: ($ignore == "all" and $update == "none"),
-      head: (if $here then $head else null end),
-      detached: $detached, dirty: $dirty,
-      ahead: $ahead, behind: $behind,
-      group: $isgroup, members: $members, store: $store, pin: $pin
-    }'
+      pin: $pin
+    } + $co'
 }
 
-# members_json GROUPDIR RECURSIVE: the members of a group, as a JSON array.
+# local_json GROUPDIR NAME PATH RECURSIVE: a local-only member, as JSON. It is
+# carried wherever it is checked out (there is nothing to select or clone).
+local_json() {
+  local gd=$1 name=$2 path=$3 rec=$4 here=false co=$absent_json
+  present "$gd/$path" && here=true
+  [ "$here" = false ] || co=$(checkout_json "$gd/$path" "$rec")
+  jq -n -c --arg name "$name" --arg path "$path" --argjson here "$here" --argjson co "$co" '{
+      name: $name, kind: "local", path: $path, url: null, branch: null,
+      selected: $here, present: $here,
+      state: (if $here then "here, local only" else "local only, not here" end),
+      kept: true, pin: null
+    } + $co'
+}
+
+# reference_json GROUPDIR NAME URL: a reference, as JSON: the repository it
+# points at (`key`), and where its clone is on this machine (`home`), if
+# anywhere.
+reference_json() {
+  local key home
+  key=$(url_key "$3")
+  home=$(find_home "$key")
+  jq -n -c --arg name "$2" --arg url "$3" --arg key "$key" --arg home "$home" --argjson co "$absent_json" '{
+      name: $name, kind: "reference", path: null, url: $url, branch: null, key: $key,
+      home: (if $home == "" then null else $home end),
+      selected: false, present: ($home != ""),
+      state: (if $home == "" then "reference, not here" else "reference" end),
+      kept: true, pin: null
+    } + $co'
+}
+
+# members_json GROUPDIR RECURSIVE: every entry of a group, as a JSON array: the
+# members and local-only members by path, then the references by name.
 members_json() {
-  local name path
-  while IFS=$'\t' read -r name path; do
-    [ -n "$name" ] || continue
-    member_json "$1" "$name" "$path" "$2"
-  done < <(members "$1") | jq -s -c 'sort_by(.path)'
+  local name path url
+  {
+    while IFS=$'\t' read -r name path; do
+      [ -n "$name" ] && member_json "$1" "$name" "$path" "$2"
+    done < <(members "$1")
+    while IFS=$'\t' read -r name path; do
+      [ -n "$name" ] && local_json "$1" "$name" "$path" "$2"
+    done < <(locals "$1")
+    while IFS=$'\t' read -r name url; do
+      [ -n "$name" ] && reference_json "$1" "$name" "$url"
+    done < <(references "$1")
+  } | jq -s -c 'sort_by([(.kind == "reference"), (.path // .name)])'
 }
 
 status_cmd() {
@@ -443,8 +602,10 @@ status_cmd() {
       elif $p.state == "diverged" then "pin \($p.recorded | short) and head \($p.head | short) have diverged"
       elif $p.state == "unknown" and $p.source == "remote" then "pin \($p.recorded | short): remote not reached"
       else empty end;
+    def tilde: if $home != "" and startswith($home + "/") then "~" + .[($home | length):] else . end;
     def notes: [
       (if .kept then empty else "not kept as a clone here (needs ignore = all, update = none)" end),
+      (if .kind == "reference" then "-> \(.key)" + (if .home then " at \(.home | tilde)" else ", not cloned here" end) else empty end),
       (if .detached then "detached" else empty end),
       (if .group and .members == null then "a group (-r to open)" else empty end),
       (if drifted then "differs from the store" else empty end),
@@ -454,29 +615,31 @@ status_cmd() {
       .members[]? | (
         [ (("  " * $d) + .name), .state,
           (.head // "-"),
-          (if .present then (if .dirty > 0 then "\(.dirty) changed" else "clean" end) else "-" end),
-          (if .ahead == null then (if .present then "no upstream" else "-" end) else "+\(.ahead) -\(.behind)" end),
+          (if .kind == "reference" then "-" elif .present then (if .dirty > 0 then "\(.dirty) changed" else "clean" end) else "-" end),
+          (if .ahead == null then (if .present and .kind != "reference" then "no upstream" else "-" end) else "+\(.ahead) -\(.behind)" end),
           notes ] | @tsv ),
         ( rows($d + 1) );
-    rows(1)' <<<"$tree" | column -t -s $'\t'
+    rows(1)' --arg home "$HOME" <<<"$tree" | column -t -s $'\t'
 }
 
 # find_member GROUPDIR ARG: set `fm_dir` (the group that directly holds it),
-# `fm_name`, `fm_path`; return 1 if there is none. ARG is a member's path or
+# `fm_kind` (member, local or reference), `fm_name` and `fm_path` (a
+# reference's is empty); return 1 if there is none. ARG is an entry's path or
 # name; one that goes through a member that is a group (`papers/leaf`) is
 # resolved in that group, which has to be checked out.
 find_member() {
-  local gd=$1 arg=${2%/} name path
-  while IFS=$'\t' read -r name path; do
-    if [ "$arg" = "$path" ] || [ "$arg" = "$name" ]; then
-      fm_dir=$gd fm_name=$name fm_path=$path
+  local gd=$1 arg=${2%/} kind name path
+  while IFS=$'\t' read -r kind name path; do
+    if [ "$arg" = "$name" ] || { [ -n "$path" ] && [ "$arg" = "$path" ]; }; then
+      fm_dir=$gd fm_kind=$kind fm_name=$name fm_path=$path
       return 0
     fi
-  done < <(members "$gd")
-  while IFS=$'\t' read -r name path; do
+  done < <(entries "$gd")
+  while IFS=$'\t' read -r kind name path; do
+    [ -n "$path" ] || continue
     case $arg in
       "$path"/*)
-        if present "$gd/$path" && is_group "$gd/$path"; then
+        if present "$gd/$path" && [ -f "$gd/$path/.gitmodules" ]; then
           find_member "$gd/$path" "${arg#"$path"/}" && return 0
         else
           echo "group: $path is not checked out (or is not a group): cannot reach ${arg#"$path"/} through it" >&2
@@ -484,8 +647,16 @@ find_member() {
         fi
         ;;
     esac
-  done < <(members "$gd")
+  done < <(entries "$gd")
   return 1
+}
+
+# entries GROUPDIR: "kind<TAB>name<TAB>path" for every entry: the members, the
+# local-only members, then the references (with no path).
+entries() {
+  members "$1" | sed 's/^/member\t/'
+  locals "$1" | sed 's/^/local\t/'
+  references "$1" | cut -f1 | sed 's/^/reference\t/; s/$/\t/'
 }
 
 choose_cmd() { # choose_cmd true|false NAME...
@@ -501,6 +672,18 @@ choose_cmd() { # choose_cmd true|false NAME...
       rc=2
       continue
     fi
+    case $fm_kind in
+      local)
+        echo "group: $arg is a local-only member: it is carried wherever it is checked out (group publish gives it a remote)" >&2
+        rc=1
+        continue
+        ;;
+      reference)
+        echo "group: $arg is a reference: select it in the group it lives in" >&2
+        rc=1
+        continue
+        ;;
+    esac
     git -C "$fm_dir" config "submodule.$fm_name.active" "$value"
     store_note_choice "$fm_dir" "$fm_name" "$value" || rc=1
     if [ "$value" = true ]; then
@@ -518,9 +701,27 @@ choose_cmd() { # choose_cmd true|false NAME...
   return "$rc"
 }
 
+# onto_branch DIR BRANCH LABEL: put a detached clone back on its branch (BRANCH,
+# else its remote's HEAD), but only if the branch already has its commit. Says
+# what happened; returns 1 when it was left alone.
+onto_branch() {
+  local dir=$1 b=$2 label=$3
+  git -C "$dir" symbolic-ref -q HEAD >/dev/null && return 0
+  [ -n "$b" ] || b=$(git -C "$dir" symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||')
+  git -C "$dir" fetch -q origin ${b:+"$b"} 2>/dev/null || true
+  if [ -n "$b" ] && git -C "$dir" merge-base --is-ancestor HEAD "origin/$b" 2>/dev/null &&
+    git -C "$dir" switch -q "$b" 2>/dev/null && git -C "$dir" merge -q --ff-only "origin/$b"; then
+    echo "$label: was detached, now on $b"
+  else
+    echo "$label: detached, and its branch does not contain its commit: left alone"
+    return 1
+  fi
+}
+
 # sync_group GROUPDIR RECURSIVE PREFIX: clone each selected member that is not
 # here, in place, then make sure it is on its branch. Says one line per member
-# that needed something. Returns 1 if any was refused or failed.
+# that needed something, and each local-only member that is not here (nothing
+# can bring it). Returns 1 if any was refused or failed.
 sync_group() {
   local gd=$1 rec=$2 prefix=$3 rc=0 name path dir url branch
   store_apply "$gd" "$prefix"
@@ -561,24 +762,20 @@ sync_group() {
       git -C "$gd" submodule init -q -- "$path" 2>/dev/null
       echo "$prefix$path: initialised"
     fi
-    if ! git -C "$dir" symbolic-ref -q HEAD >/dev/null; then
-      # Detached (git submodule update, or a clone --recurse-submodules): back onto
-      # the branch, but only if the branch already has this commit.
-      local b=$branch
-      [ -n "$b" ] || b=$(git -C "$dir" symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||')
-      git -C "$dir" fetch -q origin ${b:+"$b"} 2>/dev/null || true
-      if [ -n "$b" ] && git -C "$dir" merge-base --is-ancestor HEAD "origin/$b" 2>/dev/null &&
-        git -C "$dir" switch -q "$b" 2>/dev/null && git -C "$dir" merge -q --ff-only "origin/$b"; then
-        echo "$prefix$path: was detached, now on $b"
-      else
-        echo "$prefix$path: detached, and its branch does not contain its commit: left alone"
-        rc=1
-      fi
-    fi
+    # Detached (git submodule update, or a clone --recurse-submodules).
+    onto_branch "$dir" "$branch" "$prefix$path" || rc=1
     if [ "$rec" = true ] && is_group "$dir"; then
       sync_group "$dir" "$rec" "$prefix$path/" || rc=1
     fi
   done < <(members "$gd")
+  while IFS=$'\t' read -r name path; do
+    [ -n "$name" ] || continue
+    if ! present "$gd/$path"; then
+      echo "$prefix$path: local only: not on this machine (nothing to clone it from)"
+    elif [ "$rec" = true ] && is_group "$gd/$path"; then
+      sync_group "$gd/$path" "$rec" "$prefix$path/" || rc=1
+    fi
+  done < <(locals "$gd")
   return "$rc"
 }
 
@@ -615,7 +812,10 @@ record_group() {
     while IFS=$'\t' read -r name path; do
       [ -n "$name" ] || continue
       if present "$gd/$path" && is_group "$gd/$path"; then record_group "$gd/$path" "$rec"; fi
-    done < <(members "$gd")
+    done < <(
+      members "$gd"
+      locals "$gd"
+    )
   fi
 }
 
@@ -633,14 +833,18 @@ record_cmd() {
   resolve_top "${dir:-$start}"
   mkdir -p "$(dirname "$(store_path)")" || die 1 "cannot make $(dirname "$(store_path)")"
   record_group "$top" "$rec"
-  store_commit "$host: record $(group_key "$top")$([ "$rec" = true ] && echo " and the groups under it")" ||
+  store_commit "chore(groups): $host: record $(group_key "$top")$([ "$rec" = true ] && echo " and the groups under it")" ||
     die 1 "could not commit $(store_path)"
 }
 
 hosts_cmd() {
   store_on || die 1 "no store: set GROUP_STORE (dots.group.store)"
   resolve_top "${1:-$start}"
-  local key f h names files=("$store"/hosts/*.conf)
+  # Every host's file: the pattern with `*` for the host, whose name is then
+  # read back off each path.
+  local key f h names pre post files
+  pre=${store_file%%\{host\}*} post=${store_file#*\{host\}}
+  files=("$store/$pre"*"$post")
   key=$(group_key "$top")
   printf '%s\n' "$key"
   [ -f "${files[0]}" ] || {
@@ -648,10 +852,842 @@ hosts_cmd() {
     return 0
   }
   for f in "${files[@]}"; do
-    h=$(basename "$f" .conf)
+    h=${f#"$store/$pre"}
+    h=${h%"$post"}
     names=$(git config -f "$f" --get-all "group.$key.carry" 2>/dev/null | paste -sd' ' -)
     printf '  %s\t%s\n' "$h" "${names:--}"
   done | column -t -s $'\t'
+}
+
+# --- changing the tree: add, remove, drop, new, publish, move -------------------
+#
+# Each takes --dry-run (-n): say what it would do, and do nothing. Each commits
+# what it changes, one commit per repository touched, of those paths alone
+# (whatever else is staged or changed there stays as it was), and never pushes,
+# except `publish`, whose point is to. A group on no branch, or in the middle
+# of a merge, a rebase, a cherry-pick or a revert, is not changed. Run again
+# after an interruption, a step already done is said and skipped.
+
+dry=false
+# act DESCRIPTION COMMAND...: say DESCRIPTION and run COMMAND; with --dry-run,
+# say that it would, and run nothing.
+act() {
+  if [ "$dry" = true ]; then
+    echo "would $1"
+    return 0
+  fi
+  echo "$1"
+  shift
+  "$@"
+}
+
+guard() { # guard GROUPDIR: exit 1 unless the group can take a commit
+  local why
+  if why=$(busy "$1"); then die 1 "$(tilde "$1"): not changed: $why"; fi
+}
+
+# commit_paths GROUPDIR MESSAGE PATH...: commit those paths alone, the files
+# among them added first (a member's path commits the member's head, its pin).
+# A commit with nothing in it is a step done before: said, not an error.
+commit_paths() {
+  local gd=$1 msg=$2 p out files=() known=()
+  shift 2
+  if [ "$dry" = true ]; then
+    echo "would commit in $(tilde "$gd"): $msg"
+    return 0
+  fi
+  for p in "$@"; do
+    [ -f "$gd/$p" ] && files+=("$p")
+  done
+  [ ${#files[@]} -eq 0 ] || git -C "$gd" add -- "${files[@]}" || return 1
+  # Only the paths git knows (in HEAD, or in the index), so that one gone from
+  # both does not fail the commit.
+  for p in "$@"; do
+    if git -C "$gd" ls-files --error-unmatch -- "$p" >/dev/null 2>&1 ||
+      [ -n "$(git -C "$gd" ls-tree HEAD -- "$p" 2>/dev/null)" ]; then
+      known+=("$p")
+    fi
+  done
+  if [ ${#known[@]} -gt 0 ] && out=$(git -C "$gd" commit -q -m "$msg" -- "${known[@]}" 2>&1); then
+    echo "commit in $(tilde "$gd"): $msg"
+  elif [ ${#known[@]} -eq 0 ] || grep -qE "nothing (added )?to commit|no changes added" <<<"$out"; then
+    echo "$(tilde "$gd"): nothing to commit ($msg: done already)"
+  else
+    echo "group: $(tilde "$gd"): the commit failed: $(grep -m 1 . <<<"$out")" >&2
+    return 1
+  fi
+}
+
+line_add() { # line_add FILE LINE: append LINE to FILE unless it is there
+  [ -f "$1" ] && grep -qxF -- "$2" "$1" && return 0
+  mkdir -p "$(dirname "$1")" && printf '%s\n' "$2" >>"$1"
+}
+line_drop() { # line_drop FILE LINE: take LINE out of FILE, and FILE when nothing is left
+  local f=${1:?}
+  [ -f "$f" ] || return 0
+  grep -vxF -- "$2" "$f" >"$f.group-tmp"
+  mv -- "$f.group-tmp" "$f"
+  [ -s "$f" ] || rm -f -- "$f"
+}
+exclude_file() { git -C "$1" rev-parse --path-format=absolute --git-path info/exclude; }
+
+# repo_kind DIR: "repo" (its .git a directory), "absorbed" (a submodule whose
+# history git keeps in its superproject's .git/modules), "worktree" (a linked
+# worktree) or "none".
+repo_kind() {
+  if [ -d "$1/.git" ]; then
+    echo repo
+  elif [ -f "$1/.git" ]; then
+    if [ "$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)" = "$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ]; then
+      echo absorbed
+    else
+      echo worktree
+    fi
+  else
+    echo none
+  fi
+}
+
+# unabsorb DIR: give a member whose history git keeps in its group's
+# .git/modules (git's own layout for a submodule it cloned) a .git directory
+# of its own, as the clone it is to be.
+unabsorb_now() {
+  local d=${1:?} g=${2:?}
+  # The file itself: git, given that directory, would first go to the old
+  # core.worktree (relative to where the directory was) and fail.
+  rm -f -- "$d/.git" && mv -T -- "$g" "$d/.git" && git config --file "$d/.git/config" --unset core.worktree
+}
+unabsorb() {
+  [ "$(repo_kind "$1")" = absorbed ] || return 0
+  local gd
+  gd=$(git -C "$1" rev-parse --absolute-git-dir)
+  act "give $(tilde "$1") a .git of its own (from $(tilde "$gd"))" unabsorb_now "$1" "$gd"
+}
+
+# move_clone SRC DEST: move the repository at SRC to DEST, and each linked
+# worktree of it that sits beside it (in SRC's directory, its name starting
+# with SRC's) to beside DEST, under the same name; then `git worktree repair`,
+# so that each finds the other again. Its other worktrees stay where they are,
+# repaired. Leaves the new places of the moved worktrees in `moved_wts`, their
+# old ones in `old_wts`.
+moved_wts=()
+old_wts=()
+move_clone() {
+  local src=$1 dest=$2 wt new sdir ddir base repair=() wts=()
+  moved_wts=() old_wts=()
+  sdir=$(dirname "$src") ddir=$(dirname "$dest") base=$(basename "$src")
+  mapfile -t wts < <(git -C "$src" worktree list --porcelain 2>/dev/null | awk '/^worktree / { print substr($0, 10) }' | tail -n +2)
+  [ "$dry" = true ] || mkdir -p -- "$ddir" || return 1
+  act "move $(tilde "$src") to $(tilde "$dest")" mv -T -- "$src" "$dest" || return 1
+  for wt in "${wts[@]}"; do
+    [ -n "$wt" ] || continue
+    if [ "$(dirname "$wt")" = "$sdir" ] && [[ $(basename "$wt") == "$base"* ]] && [ "$sdir" != "$ddir" ]; then
+      new=$ddir/$(basename "$wt")
+      if [ -e "$new" ]; then
+        echo "$(tilde "$new") is in the way: its worktree stays at $(tilde "$wt")"
+        repair+=("$wt")
+        continue
+      fi
+      act "move its worktree $(tilde "$wt") to $(tilde "$new")" mv -T -- "$wt" "$new" || return 1
+      moved_wts+=("$new")
+      old_wts+=("$wt")
+      repair+=("$new")
+    else
+      repair+=("$wt")
+    fi
+  done
+  if [ ${#repair[@]} -gt 0 ]; then
+    act "repair its worktrees' links" git -C "$dest" worktree repair -- "${repair[@]}" 2>/dev/null || return 1
+  fi
+  if [ -f "$src/.envrc" ] || [ -f "$dest/.envrc" ]; then
+    echo "note: direnv knows a directory by its path: run direnv allow in $(tilde "$dest")"
+  fi
+}
+
+# unsafe DIR: say why deleting the clone at DIR would lose something, and
+# succeed; fail when everything in it is on a remote.
+unsafe() {
+  local d=$1 n
+  if ! git -C "$d" fetch -q --all --prune 2>/dev/null; then
+    echo "the fetch failed, so what the remote has is not known"
+    return 0
+  fi
+  n=$(git -C "$d" status --porcelain | grep -c . || true)
+  if [ "$n" -ne 0 ]; then
+    echo "$n uncommitted or untracked path(s)"
+    return 0
+  fi
+  n=$(git -C "$d" rev-list --count --branches --not --remotes)
+  if [ "$n" -ne 0 ]; then
+    echo "$n commit(s) on no remote branch"
+    return 0
+  fi
+  if [ -n "$(git -C "$d" stash list)" ]; then
+    echo "it has stashes"
+    return 0
+  fi
+  if [ "$(git -C "$d" worktree list | wc -l)" -gt 1 ]; then
+    echo "it has linked worktrees"
+    return 0
+  fi
+  return 1
+}
+
+# register_now GROUPDIR NAME PATH URL BRANCH: record the clone at PATH as a
+# member kept like a clone, and selected here.
+register_now() {
+  local gd=$1 name=$2 path=$3 url=$4 branch=$5 out
+  # With a repository already at PATH, git takes it in place (its .git stays
+  # a directory) and does not contact the remote.
+  out=$(git -C "$gd" submodule add -q ${branch:+-b "$branch"} --name "$name" -- "$url" "$path" 2>&1) || {
+    echo "group: git submodule add failed: $(grep -m 1 . <<<"$out")" >&2
+    return 1
+  }
+  git -C "$gd" config -f .gitmodules "submodule.$name.ignore" all &&
+    git -C "$gd" config -f .gitmodules "submodule.$name.update" none &&
+    git -C "$gd" config "submodule.$name.active" true
+}
+register_member() { # register_member GROUPDIR NAME PATH URL BRANCH
+  act "record $2 ($3) in $(tilde "$1") as a member, kept like a clone" register_now "$@" || return 1
+  commit_paths "$1" "chore(group): add $2" .gitmodules "$3" || return 1
+  note_carry "$1" "$2" true
+}
+note_carry() { # note_carry GROUPDIR NAME true|false: the store's list, when there is a store
+  store_on || return 0
+  if [ "$dry" = true ]; then
+    if [ "$3" = true ]; then echo "would record in the store that $host carries $2"; else echo "would take $2 out of the store's list for $host"; fi
+  else
+    store_note_choice "$1" "$2" "$3"
+  fi
+}
+register_local() { # register_local GROUPDIR NAME PATH
+  act "record $2 ($3) in $(tilde "$1") as a local-only member" git -C "$1" config -f .gitmodules "local.$2.path" "$3" || return 1
+  act "hide /$3/ in its .gitignore" line_add "$1/.gitignore" "/$3/" || return 1
+  commit_paths "$1" "chore(group): add $2 (local only)" .gitmodules .gitignore
+}
+exclude_worktrees() { # exclude_worktrees GROUPDIR: the moved worktrees in the group's info/exclude
+  local wt
+  for wt in "${moved_wts[@]}"; do
+    case $wt in
+      "$1"/*) act "hide its worktree /${wt#"$1"/}/ in $(tilde "$1")'s info/exclude" line_add "$(exclude_file "$1")" "/${wt#"$1"/}/" ;;
+    esac
+  done
+}
+
+# local_to_member GROUPDIR NAME PATH: a local-only member whose clone has a
+# remote now becomes an ordinary member.
+local_to_member() {
+  local gd=$1 name=$2 path=$3 url branch
+  url=$(git -C "$gd/$path" config --get remote.origin.url 2>/dev/null)
+  [ -n "$url" ] || [ "$dry" = true ] || die 1 "$path has no remote yet: group publish $path gives it one"
+  branch=$(git -C "$gd/$path" symbolic-ref --short -q HEAD) || die 1 "$path is on no branch: check its branch out first"
+  act "drop the local-only entry $name" git -C "$gd" config -f .gitmodules --remove-section "local.$name" || return 1
+  act "stop hiding /$path/ in its .gitignore" line_drop "$gd/.gitignore" "/$path/" || return 1
+  act "record $name ($path) as a member, kept like a clone" register_now "$gd" "$name" "$path" "${url:-<its new remote>}" "$branch" || return 1
+  commit_paths "$gd" "chore(group): $name is a member now (it has a remote)" .gitmodules .gitignore "$path" || return 1
+  note_carry "$gd" "$name" true
+}
+
+keep_now() { # keep_now GROUPDIR NAME
+  git -C "$1" config -f .gitmodules "submodule.$2.ignore" all &&
+    git -C "$1" config -f .gitmodules "submodule.$2.update" none
+}
+
+# keep_member GROUPDIR NAME PATH: an ordinary submodule becomes a member kept
+# like a clone: `ignore = all`, `update = none`, its own .git, on its branch.
+keep_member() {
+  local gd=$1 name=$2 path=$3
+  if [ "$(gm "$gd" "$name" ignore)" = all ] && [ "$(gm "$gd" "$name" update)" = none ]; then
+    echo "$path: a member already, kept like a clone"
+  else
+    act "keep $name like a clone (ignore = all, update = none)" keep_now "$gd" "$name" || return 1
+    commit_paths "$gd" "chore(group): keep $name like a clone" .gitmodules || return 1
+  fi
+  if present "$gd/$path"; then
+    unabsorb "$gd/$path" || return 1
+    [ "$dry" = true ] || onto_branch "$gd/$path" "$(gm "$gd" "$name" branch || true)" "$path"
+  fi
+}
+
+# container DIR: "kind<TAB>groupdir<TAB>name<TAB>path" of the entry that holds the
+# repository at DIR: a member (git's superproject), or a local-only member of
+# the group around it; fails when none does.
+container() {
+  local d=$1 sp up rel name path
+  sp=$(git -C "$d" rev-parse --show-superproject-working-tree 2>/dev/null)
+  if [ -n "$sp" ]; then
+    rel=${d#"$sp"/}
+    while IFS=$'\t' read -r name path; do
+      if [ "$path" = "$rel" ]; then
+        printf 'member\t%s\t%s\t%s\n' "$sp" "$name" "$path"
+        return 0
+      fi
+    done < <(members "$sp")
+  fi
+  up=$(git -C "$(dirname "$d")" rev-parse --show-toplevel 2>/dev/null) || return 1
+  [ -f "$up/.gitmodules" ] || return 1
+  rel=${d#"$up"/}
+  while IFS=$'\t' read -r name path; do
+    if [ "$path" = "$rel" ]; then
+      printf 'local\t%s\t%s\t%s\n' "$up" "$name" "$path"
+      return 0
+    fi
+  done < <(locals "$up")
+  return 1
+}
+
+# group_around PATH: the group a new repository at PATH would be in (the
+# repository around the nearest directory of it that exists, when that is a
+# group); nothing when none; exit 1 when it is a repository that is not one.
+group_around() {
+  local d up
+  d=$(dirname "$1")
+  while [ ! -d "$d" ]; do d=$(dirname "$d"); done
+  up=$(git -C "$d" rev-parse --show-toplevel 2>/dev/null) || return 0
+  [ -f "$up/.gitmodules" ] || die 1 "$(tilde "$1") would be inside $(tilde "$up"), which is not a group"
+  printf '%s\n' "$up"
+}
+
+taken() { # taken GROUPDIR NAME PATH: exit 1 if an entry has that name or path
+  local kind name path
+  while IFS=$'\t' read -r kind name path; do
+    [ -n "$kind" ] || continue
+    [ "$name" != "$2" ] || die 1 "$(tilde "$1") already has an entry called $2 ($kind)"
+    [ -z "$path" ] || [ "$path" != "$3" ] || die 1 "$(tilde "$1") already has an entry at $3 ($kind $name)"
+  done < <(entries "$1")
+}
+
+add_cmd() {
+  local kind=member name="" branch="" src="" path=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      -n | --dry-run) dry=true ;;
+      --local) kind=local ;;
+      --reference) kind=reference ;;
+      --name)
+        [ $# -ge 2 ] || usage
+        name=$2
+        shift
+        ;;
+      --branch)
+        [ $# -ge 2 ] || usage
+        branch=$2
+        shift
+        ;;
+      -*) usage ;;
+      *)
+        if [ -z "$src" ]; then src=$1; elif [ -z "$path" ]; then path=${1%/}; else usage; fi
+        ;;
+    esac
+    shift
+  done
+  [ -n "$src" ] || usage
+  case $path in /* | *..* | .) die 64 "$path: give a plain path inside the group" ;; esac
+  resolve_top "$start"
+  guard "$top"
+  if [ "$kind" = reference ]; then
+    add_reference "$top" "$src" "$name"
+  else
+    add_member "$top" "$kind" "$src" "$path" "$name" "$branch"
+  fi
+}
+
+# add_reference GROUPDIR SOURCE NAME: SOURCE is a clone (its origin), OWNER/NAME
+# (on GitHub) or a url.
+add_reference() {
+  local gd=$1 src=$2 name=$3 url key n u
+  if [ -d "$src" ] && present "$src"; then
+    url=$(git -C "$src" config --get remote.origin.url) || die 1 "$src has no remote: a reference names a repository by its url"
+  elif [[ $src =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+    url=https://github.com/$src
+  else
+    url=$src
+  fi
+  key=$(url_key "$url")
+  [ -n "$key" ] || die 64 "$src: not a clone, OWNER/NAME or a url"
+  [ "$key" != "$(group_key "$gd")" ] || die 1 "a group cannot refer to itself"
+  [ -n "$name" ] || name=${key#*/}
+  while IFS=$'\t' read -r n u; do
+    if [ -n "$n" ] && [ "$(url_key "$u")" = "$key" ]; then
+      echo "$(tilde "$gd"): $n already refers to $key"
+      return 0
+    fi
+  done < <(references "$gd")
+  taken "$gd" "$name" ""
+  act "record $name in $(tilde "$gd") as a reference to $key" git -C "$gd" config -f .gitmodules "reference.$name.url" "$url" || exit 1
+  commit_paths "$gd" "chore(group): refer to $name ($key)" .gitmodules || exit 1
+}
+
+# add_member GROUPDIR KIND SOURCE PATH NAME BRANCH: KIND member or local; SOURCE
+# an entry of the group already (kept like a clone from now on, or a local-only
+# one that has a remote now), a clone on this machine (moved in when it is
+# outside the group), or a url (cloned in).
+add_member() {
+  local gd=$1 kind=$2 src=$3 path=$4 name=$5 branch=$6 url="" dir="" r look=$3
+  # An entry of the group already, named or given by its directory.
+  if [ -d "$src" ]; then
+    r=$(realpath -- "$src")
+    case $r in "$gd"/*) look=${r#"$gd"/} ;; esac
+  fi
+  if find_member "$gd" "$look" 2>/dev/null && [ "$fm_dir" = "$gd" ]; then
+    case $kind/$fm_kind in
+      member/member) keep_member "$gd" "$fm_name" "$fm_path" || exit 1 ;;
+      member/local) local_to_member "$gd" "$fm_name" "$fm_path" || exit 1 ;;
+      local/local) echo "$fm_path: a local-only member already" ;;
+      local/member) die 1 "$fm_path is a member with a remote already" ;;
+      */reference) die 1 "$src is a reference: group remove it first" ;;
+    esac
+    return 0
+  fi
+  if [ -d "$src" ] && [ -e "$src/.git" ]; then
+    dir=$(realpath -- "$src")
+    case $(repo_kind "$dir") in
+      worktree) die 1 "$(tilde "$dir") is a linked worktree: add the repository it belongs to (its worktrees beside it come along)" ;;
+      absorbed) die 1 "$(tilde "$dir") is a submodule of another repository: group move moves it between groups" ;;
+    esac
+    [ "$dir" != "$gd" ] || die 1 "a group cannot be its own member"
+    case $gd in "$dir"/*) die 1 "$(tilde "$dir") holds the group: it cannot be its member" ;; esac
+    if r=$(container "$dir"); then
+      die 1 "$(tilde "$dir") is an entry of $(tilde "$(cut -f2 <<<"$r")") already: group move moves it between groups"
+    fi
+    case $dir in
+      "$gd"/*)
+        [ -z "$path" ] || [ "$path" = "${dir#"$gd"/}" ] || die 1 "$(tilde "$dir") is in the group already, at ${dir#"$gd"/}: group move moves it"
+        path=${dir#"$gd"/}
+        ;;
+      *) [ -n "$path" ] || path=$(basename "$dir") ;;
+    esac
+    if [ "$kind" = member ]; then
+      url=$(git -C "$dir" config --get remote.origin.url) ||
+        die 1 "$(tilde "$dir") has no remote: --local adds it as a local-only member, or group publish gives it one first"
+      branch=$(git -C "$dir" symbolic-ref --short -q HEAD) || die 1 "$(tilde "$dir") is on no branch: check its branch out first"
+    fi
+  else
+    [ "$kind" = member ] || die 1 "--local takes a clone on this machine: $src is not one"
+    url=$src
+    [ -n "$path" ] || path=$(basename "${url%/}" .git)
+  fi
+  [ -n "$name" ] || name=$path
+  taken "$gd" "$name" "$path"
+  local target=$gd/$path
+  if [ "$dir" != "$target" ] && [ -e "$target" ] && { [ ! -d "$target" ] || [ -n "$(ls -A "$target")" ]; }; then
+    die 1 "$(tilde "$target") is in the way"
+  fi
+  if [ -n "$dir" ] && [ "$dir" != "$target" ]; then
+    move_clone "$dir" "$target" || exit 1
+    exclude_worktrees "$gd"
+  elif [ -z "$dir" ]; then
+    act "clone $url into $(tilde "$target")" git clone -q ${branch:+--branch "$branch"} -- "$url" "$target" || exit 1
+    [ "$dry" = true ] || branch=$(git -C "$target" symbolic-ref --short -q HEAD)
+  fi
+  if [ "$kind" = local ]; then
+    register_local "$gd" "$name" "$path" || exit 1
+  else
+    register_member "$gd" "$name" "$path" "$url" "$branch" || exit 1
+  fi
+}
+
+remove_cmd() {
+  local to="" drop=false arg="" r
+  while [ $# -gt 0 ]; do
+    case $1 in
+      -n | --dry-run) dry=true ;;
+      --drop) drop=true ;;
+      --to)
+        [ $# -ge 2 ] || usage
+        to=$2
+        shift
+        ;;
+      -*) usage ;;
+      *)
+        [ -z "$arg" ] || usage
+        arg=$1
+        ;;
+    esac
+    shift
+  done
+  [ -n "$arg" ] || usage
+  [ -z "$to" ] || [ "$drop" = false ] || usage
+  resolve_top "$start"
+  find_member "$top" "$arg"
+  r=$?
+  if [ "$r" -ne 0 ]; then
+    [ "$r" -eq 2 ] || echo "group: no entry of $top is called $arg" >&2
+    exit 2
+  fi
+  guard "$fm_dir"
+  [ -z "$to" ] || to=$(realpath -m -- "$to")
+  remove_entry "$fm_dir" "$fm_kind" "$fm_name" "$fm_path" "$to" "$drop" || exit 1
+}
+
+# move_out GROUPDIR PATH DEST: move the clone at PATH out of the group to DEST,
+# with its worktrees beside it, which the group's info/exclude then forgets.
+move_out() {
+  local gd=$1 path=$2 dest=$3 wt
+  if [ -e "$dest" ] && { [ ! -d "$dest" ] || [ -n "$(ls -A "$dest")" ]; }; then
+    die 1 "$(tilde "$dest") is in the way"
+  fi
+  case $dest in "$gd/$path"/*) die 1 "cannot move $(tilde "$gd/$path") into itself" ;; esac
+  move_clone "$gd/$path" "$dest" || return 1
+  for wt in "${old_wts[@]}"; do
+    case $wt in
+      "$gd"/*) act "forget /${wt#"$gd"/}/ in $(tilde "$gd")'s info/exclude" line_drop "$(exclude_file "$gd")" "/${wt#"$gd"/}/" ;;
+    esac
+  done
+}
+
+deregister_now() { # deregister_now GROUPDIR NAME PATH
+  git -C "$1" rm -q --cached --ignore-unmatch -- "$3" >/dev/null 2>&1
+  git -C "$1" config -f .gitmodules --remove-section "submodule.$2" 2>/dev/null
+  git -C "$1" config --remove-section "submodule.$2" 2>/dev/null
+  return 0
+}
+delete_checkout() { # delete_checkout DIR: the checkout, leaving the empty directory git leaves for a member not here
+  local d=${1:?}
+  rm -rf -- "$d" && mkdir -p -- "$d"
+}
+drop_empty_dir() { # drop_empty_dir DIR: remove DIR when it is an empty directory
+  local d=${1:?}
+  if [ -d "$d" ] && [ -z "$(ls -A "$d")" ]; then rmdir -- "$d"; fi
+  return 0
+}
+
+# remove_entry GROUPDIR KIND NAME PATH TO DROP: take an entry out of the group.
+# A clone checked out here is moved to TO, or with DROP deleted (only a member's,
+# and only when everything in it is on a remote); one of the two is needed.
+remove_entry() {
+  local gd=$1 kind=$2 name=$3 path=$4 to=$5 drop=$6 why
+  case $kind in
+    reference)
+      act "forget the reference $name in $(tilde "$gd")" git -C "$gd" config -f .gitmodules --remove-section "reference.$name" || return 1
+      commit_paths "$gd" "chore(group): stop referring to $name" .gitmodules
+      ;;
+    local)
+      if present "$gd/$path"; then
+        [ "$drop" = false ] || die 1 "$path is local only: it is on no remote, so it is never deleted (--to DIR moves it out)"
+        [ -n "$to" ] || die 1 "$path is checked out here: --to DIR moves it out of the group"
+        move_out "$gd" "$path" "$to" || return 1
+      fi
+      act "drop the local-only entry $name from $(tilde "$gd")" git -C "$gd" config -f .gitmodules --remove-section "local.$name" || return 1
+      act "stop hiding /$path/ in its .gitignore" line_drop "$gd/.gitignore" "/$path/" || return 1
+      commit_paths "$gd" "chore(group): remove $name (local only)" .gitmodules .gitignore
+      ;;
+    member)
+      if present "$gd/$path"; then
+        if [ -n "$to" ]; then
+          unabsorb "$gd/$path" || return 1
+          move_out "$gd" "$path" "$to" || return 1
+        elif [ "$drop" = true ]; then
+          if why=$(unsafe "$gd/$path"); then die 1 "$path: not deleted: $why"; fi
+          act "delete the checkout $(tilde "$gd/$path") (all of it is on a remote)" delete_checkout "$gd/$path" || return 1
+        else
+          die 1 "$path is checked out here: --to DIR keeps the clone elsewhere, --drop deletes it (only when all of it is on a remote)"
+        fi
+      fi
+      [ "$dry" = true ] || drop_empty_dir "$gd/$path"
+      act "take $name ($path) out of $(tilde "$gd")" deregister_now "$gd" "$name" "$path" || return 1
+      commit_paths "$gd" "chore(group): remove $name" .gitmodules "$path" || return 1
+      if store_on && store_carry "$(group_key "$gd")" | grep -qxF -- "$name"; then
+        note_carry "$gd" "$name" false
+      fi
+      ;;
+  esac
+}
+
+drop_cmd() {
+  local args=() arg r why rc=0
+  while [ $# -gt 0 ]; do
+    case $1 in
+      -n | --dry-run) dry=true ;;
+      -*) usage ;;
+      *) args+=("$1") ;;
+    esac
+    shift
+  done
+  [ ${#args[@]} -gt 0 ] || usage
+  resolve_top "$start"
+  for arg in "${args[@]}"; do
+    find_member "$top" "$arg"
+    r=$?
+    if [ "$r" -ne 0 ]; then
+      [ "$r" -eq 2 ] || echo "group: no member of $top is called $arg" >&2
+      rc=2
+      continue
+    fi
+    if [ "$fm_kind" != member ]; then
+      echo "group: $arg is a $fm_kind entry: only a member with a remote is dropped" >&2
+      rc=1
+      continue
+    fi
+    if present "$fm_dir/$fm_path" && why=$(unsafe "$fm_dir/$fm_path"); then
+      echo "$arg: not dropped: $why"
+      rc=1
+      continue
+    fi
+    act "deselect $arg" git -C "$fm_dir" config "submodule.$fm_name.active" false || rc=1
+    note_carry "$fm_dir" "$fm_name" false || rc=1
+    if present "$fm_dir/$fm_path"; then
+      act "delete its checkout $(tilde "$fm_dir/$fm_path") (all of it is on a remote; group select and sync bring it back)" \
+        delete_checkout "$fm_dir/$fm_path" || rc=1
+    fi
+  done
+  return "$rc"
+}
+
+new_now() { # new_now DIR NAME: a repository that is an empty group, committed
+  mkdir -p -- "$1" && git -C "$1" init -q -b main || return 1
+  cat >"$1/README.md" <<README
+# $2
+
+A group of repositories, kept with \`group\` (dots): each member is a
+repository of its own, recorded here as a submodule but kept like an ordinary
+clone. \`group status -r\` shows the tree, \`group add\` adds a member.
+README
+  # shellcheck disable=SC2016 # literal backticks
+  printf '# The members of this group: see `group status`, and `group add` to add one.\n' >"$1/.gitmodules"
+  git -C "$1" add README.md .gitmodules && git -C "$1" commit -q -m "feat: start the $2 group"
+}
+
+new_cmd() {
+  local arg="" dir pg rel
+  while [ $# -gt 0 ]; do
+    case $1 in
+      -n | --dry-run) dry=true ;;
+      -*) usage ;;
+      *)
+        [ -z "$arg" ] || usage
+        arg=$1
+        ;;
+    esac
+    shift
+  done
+  [ -n "$arg" ] || usage
+  dir=$(realpath -m -- "$arg")
+  if [ -e "$dir/.git" ] && [ -f "$dir/.gitmodules" ]; then
+    echo "$(tilde "$dir"): a group already"
+  elif [ -e "$dir" ] && [ -n "$(ls -A "$dir")" ]; then
+    die 1 "$(tilde "$dir") exists and is not empty"
+  fi
+  pg=$(group_around "$dir") || exit 1
+  [ -z "$pg" ] || guard "$pg"
+  if [ ! -e "$dir/.git" ]; then
+    act "make the group $(tilde "$dir") (a repository on main, with a README and an empty .gitmodules)" new_now "$dir" "$(basename "$dir")" || exit 1
+  fi
+  if [ -n "$pg" ]; then
+    rel=${dir#"$pg"/}
+    if locals "$pg" | cut -f2 | grep -qxF -- "$rel"; then
+      echo "$rel: a local-only member of $(tilde "$pg") already"
+    else
+      taken "$pg" "$rel" "$rel"
+      register_local "$pg" "$rel" "$rel" || exit 1
+    fi
+  fi
+  echo "next: group publish $(tilde "$dir") makes its GitHub repository (private) and pushes it"
+}
+
+publish_cmd() {
+  local vis=--private owner="" name="" arg="" dir r kind="" pgd="" pname="" ppath="" branch purl
+  while [ $# -gt 0 ]; do
+    case $1 in
+      -n | --dry-run) dry=true ;;
+      --public) vis=--public ;;
+      --owner)
+        [ $# -ge 2 ] || usage
+        owner=$2
+        shift
+        ;;
+      --name)
+        [ $# -ge 2 ] || usage
+        name=$2
+        shift
+        ;;
+      -*) usage ;;
+      *)
+        [ -z "$arg" ] || usage
+        arg=$1
+        ;;
+    esac
+    shift
+  done
+  dir=$(git -C "${arg:-$start}" rev-parse --show-toplevel 2>/dev/null) || die 2 "${arg:-$start} is not in a git repository"
+  if r=$(container "$dir"); then
+    IFS=$'\t' read -r kind pgd pname ppath <<<"$r"
+  fi
+  if git -C "$dir" config --get remote.origin.url >/dev/null; then
+    [ "$kind" = local ] || die 1 "$(tilde "$dir") has a remote already (origin): nothing to publish"
+    echo "$(tilde "$dir"): published already"
+  else
+    branch=$(git -C "$dir" symbolic-ref --short -q HEAD) || die 1 "$(tilde "$dir") is on no branch"
+    [ -n "$name" ] || name=$(basename "$dir")
+    if [ -z "$owner" ] && [ -n "$pgd" ]; then
+      purl=$(git -C "$pgd" config --get remote.origin.url 2>/dev/null || true)
+      [ -z "$purl" ] || owner=$(url_key "$purl" | cut -d/ -f1)
+    fi
+    [ -n "$owner" ] || owner=$("${GROUP_GH:-gh}" api user --jq .login 2>/dev/null) || true
+    [ -n "$owner" ] || die 1 "whose repository? give --owner (gh could not say who you are)"
+    [ -z "$pgd" ] || guard "$pgd"
+    act "create the GitHub repository $owner/$name (${vis#--}), as the remote origin" \
+      "${GROUP_GH:-gh}" repo create "$owner/$name" "$vis" --source "$dir" --remote origin || exit 1
+    act "push $branch to it" git -C "$dir" push -q -u origin "$branch" || exit 1
+  fi
+  if [ "$kind" = local ]; then
+    guard "$pgd"
+    local_to_member "$pgd" "$pname" "$ppath" || exit 1
+  fi
+}
+
+# mentions OLD NEW: where the files and directories in GROUP_MENTIONS
+# (`dots.group.mentions`, one per line) still name the old place of a moved
+# repository: its path (absolute, or from ~) and its `repos` ID (its path under
+# GROUP_REPOS_ROOT, default ~/Documents/git).
+mentions() {
+  local old=$1 new=$2 root=$repos_root pats=() p esc m found="" n
+  echo "repos ID: ${old#"$root"/} -> ${new#"$root"/}"
+  [ -n "$mention_places" ] || return 0
+  pats=("$old" "$(tilde "$old")")
+  case $old in "$root"/*) pats+=("${old#"$root"/}") ;; esac
+  while IFS= read -r m; do
+    [ -n "$m" ] && [ -e "$m" ] || continue
+    for p in "${pats[@]}"; do
+      esc=$(sed 's/[][\.*^$+?(){}|/-]/\\&/g' <<<"$p")
+      found+=$(grep -rnHE --exclude-dir=.git -- "(^|[^A-Za-z0-9_.-])$esc(\$|[^A-Za-z0-9_.-])" "$m" 2>/dev/null)$'\n'
+    done
+  done <<<"$mention_places"
+  found=$(grep . <<<"$found" | sort -u)
+  if [ -n "$found" ]; then
+    n=$(grep -c . <<<"$found")
+    echo "these still name the old place (update them):"
+    head -n 30 <<<"$found" | sed 's/^/  /'
+    [ "$n" -le 30 ] || echo "  ... and $((n - 30)) more"
+  fi
+}
+
+move_cmd() {
+  local src="" dest="" r okind="" ogd="" oname="" opath="" ng url name kind branch
+  while [ $# -gt 0 ]; do
+    case $1 in
+      -n | --dry-run) dry=true ;;
+      -*) usage ;;
+      *)
+        if [ -z "$src" ]; then src=$1; elif [ -z "$dest" ]; then dest=$1; else usage; fi
+        ;;
+    esac
+    shift
+  done
+  [ -n "$dest" ] || usage
+  [ -e "$src/.git" ] || die 2 "$src is not a repository"
+  src=$(realpath -- "$src")
+  [ "$(git -C "$src" rev-parse --show-toplevel)" = "$src" ] || die 2 "$(tilde "$src") is not the top of a repository"
+  [ "$(repo_kind "$src")" != worktree ] || die 1 "$(tilde "$src") is a linked worktree: move the repository it belongs to"
+  dest=$(realpath -m -- "$dest")
+  if [ -d "$dest" ] && [ -n "$(ls -A "$dest")" ]; then dest=$dest/$(basename "$src"); fi
+  [ "$dest" != "$src" ] || die 1 "it is there already"
+  case $dest in "$src"/*) die 1 "cannot move $(tilde "$src") into itself" ;; esac
+  if [ -e "$dest" ] && { [ ! -d "$dest" ] || [ -n "$(ls -A "$dest")" ]; }; then die 1 "$(tilde "$dest") is in the way"; fi
+  if r=$(container "$src"); then
+    IFS=$'\t' read -r okind ogd oname opath <<<"$r"
+    guard "$ogd"
+  fi
+  ng=$(group_around "$dest") || exit 1
+  [ -z "$ng" ] || guard "$ng"
+  url=$(git -C "$src" config --get remote.origin.url 2>/dev/null || true)
+  kind=member
+  if [ "$okind" = local ] || [ -z "$url" ]; then kind=local; fi
+  name=${dest#"$ng"/}
+  [ -z "$ng" ] || taken "$ng" "$name" "$name"
+  branch=$(git -C "$src" symbolic-ref --short -q HEAD || true)
+  [ "$kind" = local ] || [ -n "$branch" ] || die 1 "$(tilde "$src") is on no branch: check its branch out first"
+  if [ -n "$okind" ]; then
+    remove_entry "$ogd" "$okind" "$oname" "$opath" "$dest" false || exit 1
+  else
+    move_clone "$src" "$dest" || exit 1
+  fi
+  if [ -n "$ng" ]; then
+    exclude_worktrees "$ng"
+    if [ "$kind" = local ]; then
+      register_local "$ng" "$name" "$name" || exit 1
+    else
+      register_member "$ng" "$name" "$name" "$url" "$branch" || exit 1
+    fi
+  fi
+  mentions "$src" "$dest"
+}
+
+# --- acting on a whole group: push, pull, fetch, through `repos` ----------------
+#
+# The repositories a group action covers: the group, every member and
+# local-only member checked out under it (at any depth), and for each reference
+# (at any depth) the clone it points at, covered the same way. Each group that
+# holds one of those as a member is added too, outward to the top (it records
+# the member's pushed head: `repos push` bumps it). Every repository once,
+# whichever way it is reached, so a loop of references ends. `repos
+# fetch|pull|push --only` then does the work (a push deepest first: a member
+# before the group that records it). A reference whose repository is not
+# cloned here is said and left out.
+declare -A covered_seen=()
+covered=()
+cover() {
+  local d=$1 name path url key home
+  [ -z "${covered_seen[$d]:-}" ] || return 0
+  covered_seen[$d]=1
+  covered+=("$d")
+  outward "$d"
+  [ -f "$d/.gitmodules" ] || return 0
+  while IFS=$'\t' read -r name path; do
+    if [ -n "$name" ] && present "$d/$path"; then cover "$d/$path"; fi
+  done < <(
+    members "$d"
+    locals "$d"
+  )
+  while IFS=$'\t' read -r name url; do
+    [ -n "$name" ] || continue
+    key=$(url_key "$url")
+    home=$(find_home "$key")
+    if [ -z "$home" ]; then
+      echo "$(tilde "$d"): $name refers to $key, which is not cloned here: left out" >&2
+      continue
+    fi
+    cover "$home"
+  done < <(references "$d")
+}
+outward() { # outward DIR: every group that holds DIR as a member, to the top
+  local sp
+  sp=$(git -C "$1" rev-parse --show-superproject-working-tree 2>/dev/null)
+  [ -n "$sp" ] || return 0
+  if [ -z "${covered_seen[$sp]:-}" ]; then
+    covered_seen[$sp]=1
+    covered+=("$sp")
+  fi
+  outward "$sp"
+}
+
+group_act_cmd() { # group_act_cmd fetch|pull|push ARGS...
+  local verb=$1 arg="" d
+  shift
+  while [ $# -gt 0 ]; do
+    case $1 in
+      -n | --dry-run) dry=true ;;
+      -*) usage ;;
+      *)
+        [ -z "$arg" ] || usage
+        arg=$1
+        ;;
+    esac
+    shift
+  done
+  resolve_top "${arg:-$start}"
+  cover "$top"
+  if [ "$dry" = true ]; then
+    echo "would $verb, through repos $verb --only, in this order:"
+    if [ "$verb" = push ]; then
+      printf '%s\n' "${covered[@]}" | awk '{ n = gsub("/", "/"); print n "\t" NR "\t" $0 }' |
+        sort -t $'\t' -k1,1nr -k2,2n | cut -f3-
+    else
+      printf '%s\n' "${covered[@]}"
+    fi | while IFS= read -r d; do echo "  $(tilde "$d")"; done
+    return 0
+  fi
+  "$repos_cmd" "$verb" --only "${covered[@]}"
 }
 
 start=.
@@ -690,6 +1726,14 @@ case $cmd in
   hosts)
     shift
     hosts_cmd "$@"
+    ;;
+  add | remove | drop | new | publish | move)
+    shift
+    "${cmd}_cmd" "$@"
+    ;;
+  push | pull | fetch)
+    shift
+    group_act_cmd "$cmd" "$@"
     ;;
   -h | --help | help) usage ;;
   *) usage ;;

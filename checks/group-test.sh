@@ -243,12 +243,12 @@ export GROUP_STORE=$store GROUP_HOST=alpha
 fresh s1
 out=$(group -C "$root/s1" select b)
 check "store: select writes this host's file" [ "$(carried alpha "$key")" = b ] '&&' has "b: selected; group sync clones it"
-check "store: ...and commits it, alone" [ "$(subject)" = "alpha: carry b in $key" ] '&&' [ -z "$(git -C "$store" status --porcelain)" ]
+check "store: ...and commits it, alone" [ "$(subject)" = "chore(groups): alpha: carry b in $key" ] '&&' [ -z "$(git -C "$store" status --porcelain)" ]
 group -C "$root/s1" select a >/dev/null
 check "store: a second name is a second line and a second commit" [ "$(carried alpha "$key")" = "b,a" ] '&&' \
   [ "$(git -C "$store" rev-list --count HEAD)" = 3 ]
 group -C "$root/s1" deselect b >/dev/null
-check "store: deselect takes the name out and commits" [ "$(carried alpha "$key")" = a ] '&&' [ "$(subject)" = "alpha: drop b in $key" ]
+check "store: deselect takes the name out and commits" [ "$(carried alpha "$key")" = a ] '&&' [ "$(subject)" = "chore(groups): alpha: drop b in $key" ]
 group -C "$root/s1" deselect a >/dev/null
 check "store: the last name takes the section with it" [ -z "$(carried alpha "$key")" ] '&&' not grep -q "^\[group" "$store/hosts/alpha.conf"
 group -C "$root/s1" select a >/dev/null
@@ -267,7 +267,7 @@ fresh s3
 alpha_sum=$(md5sum <"$store/hosts/alpha.conf")
 GROUP_HOST=beta group -C "$root/s3" select c >/dev/null
 check "store: another host writes only its own file" [ "$(carried beta "$key")" = c ] '&&' \
-  [ "$(md5sum <"$store/hosts/alpha.conf")" = "$alpha_sum" ] '&&' [ "$(subject)" = "beta: carry c in $key" ]
+  [ "$(md5sum <"$store/hosts/alpha.conf")" = "$alpha_sum" ] '&&' [ "$(subject)" = "chore(groups): beta: carry c in $key" ]
 
 # A new clone on alpha gets alpha's choice back.
 fresh s2
@@ -292,7 +292,7 @@ check "store sync: the file wins" has "c: not selected (as the store says)" '&&'
 git -C "$root/s2" config submodule.c.active true
 out=$(group -C "$root/s2" record)
 check "record: writes what is selected, and commits" has "$key: carries a" '&&' has "$key: carries c" '&&' \
-  [ "$(carried alpha "$key" | tr , '\n' | sort | paste -sd, -)" = "a,c" ] '&&' [ "$(subject)" = "alpha: record $key" ]
+  [ "$(carried alpha "$key" | tr , '\n' | sort | paste -sd, -)" = "a,c" ] '&&' [ "$(subject)" = "chore(groups): alpha: record $key" ]
 
 # What each host carries.
 out=$(group -C "$root/s2" hosts)
@@ -334,6 +334,45 @@ check "hosts without a store is exit 1" [ $? -eq 1 ]
 out=$(GROUP_STORE=$root/plainstore/empty group -C "$root/s6" hosts)
 check "hosts with nothing recorded says so" hasre "no host has recorded anything"
 unset GROUP_HOST
+
+# The file's place in the store is a pattern ({host}), as the hosts flake keeps
+# it: <host>/groups.conf, next to each machine's own directory.
+hstore=$root/hstore
+git init -q "$hstore"
+mkdir -p "$hstore/common"
+commit "$hstore" common/x.nix "{}" "start"
+export GROUP_STORE=$hstore GROUP_STORE_FILE='{host}/groups.conf'
+fresh h1
+GROUP_HOST=alpha group -C "$root/h1" select b >/dev/null
+GROUP_HOST=beta group -C "$root/h1" select c >/dev/null
+check "store file: written where the pattern says, one per host" \
+  [ "$(git config -f "$hstore/alpha/groups.conf" --get-all "group.$key.carry")" = b ] '&&' \
+  [ "$(git config -f "$hstore/beta/groups.conf" --get-all "group.$key.carry")" = c ] '&&' [ ! -e "$hstore/hosts" ]
+check "store file: each committed alone" [ "$(git -C "$hstore" show --name-only --format= HEAD)" = beta/groups.conf ] '&&' \
+  [ -z "$(git -C "$hstore" status --porcelain)" ]
+out=$(GROUP_HOST=alpha group -C "$root/h1" hosts)
+check "store file: hosts reads the host's name off each path" hasre "^  alpha +b$" '&&' hasre "^  beta +c$" '&&' not hasre "common"
+# A store in the middle of something of its own is written, not committed.
+git -C "$hstore" switch -q -c side
+commit "$hstore" common/x.nix "{ a = 1; }" "side"
+git -C "$hstore" switch -q main
+commit "$hstore" common/x.nix "{ a = 2; }" "main"
+git -C "$hstore" merge -q side >/dev/null 2>&1
+n=$(git -C "$hstore" rev-list --count HEAD)
+out=$(GROUP_HOST=alpha group -C "$root/h1" deselect b 2>&1)
+check "store file: mid-merge, written but not committed, and said" [ $? -eq 0 ] '&&' \
+  hasre "it is in the middle of an operation \(MERGE_HEAD\): alpha/groups.conf is written, not committed" '&&' \
+  [ "$(git -C "$hstore" rev-list --count HEAD)" = "$n" ] '&&' \
+  [ -z "$(git config -f "$hstore/alpha/groups.conf" --get-all "group.$key.carry")" ]
+git -C "$hstore" checkout -q -- alpha/groups.conf
+git -C "$hstore" merge --abort
+git -C "$hstore" checkout -q --detach
+out=$(GROUP_HOST=alpha group -C "$root/h1" deselect b 2>&1)
+check "store file: on no branch, written but not committed, and said" hasre "it is on no branch: alpha/groups.conf is written, not committed" '&&' \
+  [ "$(git -C "$hstore" rev-list --count HEAD)" = "$n" ]
+git -C "$hstore" checkout -q -- alpha/groups.conf
+git -C "$hstore" switch -q main
+unset GROUP_STORE GROUP_STORE_FILE
 
 # --- errors and usage.
 cd "$root" || exit 1
