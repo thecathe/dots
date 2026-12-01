@@ -68,7 +68,10 @@ operation is left alone. Run again after an interruption, a command skips what i
 
 - **Moving a repository changes its path**: `move` repairs worktrees and says so for `direnv`, and lists the lines
   in `dots.group.mentions` (hosts, the workspaces manifest, the devlog registry) that still name the old place; editor
-  workspaces and anything else keyed by the path need updating by hand.
+  workspaces and anything else keyed by the path need updating by hand. `group doctor` finds what is left.
+- **On another host**, `group doctor` reads the other hosts' files in the store (each records where its groups are)
+  and says what to clone, move or select to match, outermost group first. Move a member's old clone in before
+  `sync`, or the sync clones a second copy. A group with no remote cannot come over: publish it first.
 - **Deleting a group's directory deletes its members**, unpushed work included. `drop` and `remove --drop` check
   first; a plain `rm` does not.
 - **Pushing a group can commit to another**: a reference's home group records the referenced repository's new head.
