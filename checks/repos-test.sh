@@ -899,6 +899,35 @@ check "bump: ...each remote records the newest pushed head" \
   [ "$(remote_pin mid leaf)" = "$(head_of "$B/mid/leaf")" ] '&&' \
   [ "$(remote_pin top mid)" = "$(git --git-dir="$root/k-mid.git" rev-parse main)" ]
 
+# `where` finds a repository by its origin's last two parts; `--only` takes
+# exactly the named repositories (IDs or directories), deepest first.
+rk=$(basename "$root")
+out=$(kb repos where "$rk/k-leaf")
+check "where: the ID and directory of the clone whose origin it is" [ "$out" = "k/top/mid/leaf"$'\t'"$K/mid/leaf" ]
+kb repos where "$rk/nothing" >/dev/null 2>&1
+check "where: none found is exit 2" [ $? -eq 2 ]
+out=$(kb repos fetch --only "$K/mid" 2>&1)
+check "fetch --only: just the one named, by its directory" [ "$out" = "k/top/mid: fetched" ]
+# A fresh tree for it, the one above having diverged on purpose.
+O=$root/only/k/top
+git clone -q "$root/k-top.git" "$O"
+git clone -q "$root/k-mid.git" "$O/mid"
+git clone -q "$root/k-leaf.git" "$O/mid/leaf"
+ko() { REPOS_ROOT=$root/only REPOS_OWNERS='["k"]' REPOS_NESTED='["k/top"]' "$@"; }
+commit "$O/mid/leaf" o "1" "leaf: only"
+commit "$O" o "1" "top: only"
+commit "$O/mid" o "1" "mid: only"
+out=$(ko repos push --bump --only "$O" k/top/mid/leaf 2>&1)
+code=$?
+check "push --only: the named ones, deepest first, nothing in between" [ "$code" -eq 0 ] '&&' \
+  [ "$(grep -c . <<<"$out")" = 3 ] '&&' [ "$(head -n 1 <<<"$out")" = "k/top/mid/leaf: main: pushed 1" ] '&&' \
+  has "k/top: mid: not recorded: its head is not on a remote yet" '&&' \
+  has "k/top: main: pushed 1" '&&' [ "$(git -C "$O/mid" rev-list --count origin/main..main)" = 1 ]
+kb repos push --only >/dev/null 2>&1
+check "push --only with nothing named is usage (64)" [ $? -eq 64 ]
+kb repos fetch --only "$root/nowhere" >/dev/null 2>&1
+check "a directory that is not a repository is exit 2" [ $? -eq 2 ]
+
 repos nonsense >/dev/null 2>&1
 check "unknown command is usage (64)" [ $? -eq 64 ]
 

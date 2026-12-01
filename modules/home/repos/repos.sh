@@ -19,6 +19,11 @@
 #   repos branch-pull ID NAME    fast-forward the checked-out branch from its upstream
 #   repos branch-switch ID NAME  check a branch out, only with a clean tree
 #   repos path ID                print the repository's directory
+#   repos where OWNER/NAME...   the ID and directory of each listed repository whose origin is OWNER/NAME
+#                                (the last two parts of its url), one "ID<TAB>DIR" line each
+#   repos fetch|pull|push --only ID|DIR...
+#                                exactly the named repositories, none of their nested ones; a
+#                                push takes the deepest directory first (for `group`)
 #
 # A repository is `<root>/<owner>/<name>` with a `.git` directory. A directory
 # whose `.git` is a file is a linked worktree: it is listed under the repository
@@ -154,6 +159,8 @@ usage: repos                        one line per repository
        repos branch-pull ID NAME    fast-forward the checked-out branch from its upstream
        repos branch-switch ID NAME  check a branch out, only with a clean tree
        repos path ID                print the repository's directory
+       repos where OWNER/NAME...    "ID<TAB>DIR" of each listed repository whose origin is OWNER/NAME
+       repos fetch|pull|push --only ID|DIR...  exactly these (a DIR starts with /), none of their nested ones
 ID is <owner>/<name> under the root (REPOS_ROOT, default ~/Documents/git), or one
 declared in `extra` for a repository elsewhere.
 EOF
@@ -273,19 +280,42 @@ with_nested() {
     done
 }
 
-# chosen_dirs [ID...]: into the array `dirs`, every listed repository (none
-# named) or the named ones, each followed by its nested ones. Exit 2 if a named
-# one is not found.
+# chosen_dirs [--only] [ID|DIR...]: into the array `dirs`, every listed
+# repository (none named) or the named ones, each followed by its nested ones.
+# A name that starts with `/` is a repository's directory, which need not be
+# listed (it has a `.git`, a directory or a file). With `--only` (also set by
+# the subcommand's own options), exactly the named ones, none of their nested
+# ones: for `group`, which works out which repositories a group action covers.
+# Exit 2 if a named one is not found.
+only=false
 chosen_dirs() {
   dirs=()
+  while [ "${1:-}" = --only ]; do
+    only=true
+    shift
+  done
   if [ $# -eq 0 ]; then
+    [ "$only" = false ] || usage
     mapfile -t dirs < <(repo_dirs)
     return
   fi
   local id d
   for id in "$@"; do
-    d=$(repo_dir "$id") || exit 2
-    mapfile -t -O "${#dirs[@]}" dirs < <(with_nested "$d")
+    case $id in
+      /*)
+        d=${id%/}
+        [ -e "$d/.git" ] || {
+          echo "repos: no repository at $d" >&2
+          exit 2
+        }
+        ;;
+      *) d=$(repo_dir "$id") || exit 2 ;;
+    esac
+    if [ "$only" = true ]; then
+      dirs+=("$d")
+    else
+      mapfile -t -O "${#dirs[@]}" dirs < <(with_nested "$d")
+    fi
   done
 }
 
@@ -294,8 +324,15 @@ chosen_dirs() {
 # children) so that every repository comes after everything nested under it.
 # For push: a submodule's commits go up before the commits that pin them, at
 # every level. Reversing a depth-first listing does exactly that; the order of
-# unrelated repositories is kept.
+# unrelated repositories is kept. With `--only` the list is whatever was named,
+# in no such order, so it goes deepest directory first instead: a repository
+# nested in another is always deeper than it. Named twice, once.
 children_first() {
+  if [ "$only" = true ]; then
+    mapfile -t dirs < <(printf '%s\n' "${dirs[@]}" | awk '!seen[$0]++ { n = gsub("/", "/"); print n "\t" NR "\t" $0 }' |
+      sort -t $'\t' -k1,1nr -k2,2n | cut -f3-)
+    return
+  fi
   local ordered=() i=0 j k n=${#dirs[@]} parent
   while [ "$i" -lt "$n" ]; do
     parent=${dirs[i]}
@@ -705,6 +742,7 @@ case $cmd in
       case $1 in
         --bump) bump=true ;;
         --no-bump) bump=false ;;
+        --only) only=true ;;
         --) shift && break ;;
         -*) usage ;;
         *) break ;;
@@ -832,6 +870,7 @@ case $cmd in
     while [ $# -gt 0 ]; do
       case $1 in
         -n | --dry-run) dry=true ;;
+        --only) only=true ;;
         --) shift && break ;;
         -*) usage ;;
         *) break ;;
@@ -901,6 +940,25 @@ case $cmd in
   path)
     [ $# -eq 2 ] || usage
     repo_dir "$2"
+    ;;
+  where)
+    # For `group`, which finds the clone a reference points at this way. A
+    # repository's key is the last two parts of its origin's url, as `group`
+    # names groups. Exit 2 when none of the keys is found.
+    shift
+    [ $# -gt 0 ] || usage
+    found=0
+    while IFS= read -r dir; do
+      url=$(git -C "$dir" config --get remote.origin.url 2>/dev/null) || continue
+      key=$(sed -E 's#(\.git)?/*$##' <<<"$url" | awk -F'[/:]' 'NF >= 2 { print $(NF - 1) "/" $NF }')
+      for want in "$@"; do
+        if [ "$key" = "$want" ]; then
+          printf '%s\t%s\n' "$(repo_id "$dir")" "$dir"
+          found=1
+        fi
+      done
+    done < <(repo_dirs)
+    [ "$found" -eq 1 ] || exit 2
     ;;
   help | -h | --help) usage ;;
   *)
