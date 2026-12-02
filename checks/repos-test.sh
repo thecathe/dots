@@ -699,6 +699,53 @@ check "deep: the deepest refusal holds back every level above it" [ "$code" -eq 
 check "deep: ...and neither remote changed" [ "$(git --git-dir="$root/d-top.git" rev-parse main)" = "$top_before" ] '&&' \
   [ "$(git --git-dir="$root/d-mid.git" rev-parse main)" = "$mid_before" ]
 
+# Fetch and pull through clones in place, as a group keeps its members: c/top
+# holds mid, which holds leaf, every level with a .git directory of its own.
+# A new leaf commit, pinned by mid, pinned by top, comes from the other side.
+# Left to itself, git's fetch of top would follow the new pins into mid and on
+# into leaf, which it cannot reach there ("Could not access submodule"); repos
+# visits every level itself, so git must not.
+for p in leaf mid top; do git init -q --bare "$root/c-$p.git"; done
+C2=$root/other-c
+git clone -q "$root/c-top.git" "$C2" 2>/dev/null
+git clone -q "$root/c-mid.git" "$C2/mid" 2>/dev/null
+git clone -q "$root/c-leaf.git" "$C2/mid/leaf" 2>/dev/null
+commit "$C2/mid/leaf" f 1 "leaf: one"
+git -C "$C2/mid/leaf" push -q origin main
+git -C "$C2/mid" submodule add -q "$root/c-leaf.git" leaf 2>/dev/null
+git -C "$C2/mid" commit -q -m "chore: leaf"
+git -C "$C2/mid" push -q origin main
+git -C "$C2" submodule add -q "$root/c-mid.git" mid 2>/dev/null
+git -C "$C2" commit -q -m "chore: mid"
+git -C "$C2" push -q origin main
+mkdir -p "$g/c"
+C=$g/c/top
+git clone -q "$root/c-top.git" "$C"
+git clone -q "$root/c-mid.git" "$C/mid"
+git clone -q "$root/c-leaf.git" "$C/mid/leaf"
+bump_c() { # bump_c N: a new leaf commit on the other side, pinned by mid and by top, all pushed
+  commit "$C2/mid/leaf" f "$1" "leaf: $1"
+  git -C "$C2/mid/leaf" push -q origin main
+  git -C "$C2/mid" commit -q -am "chore: pin leaf ($1)"
+  git -C "$C2/mid" push -q origin main
+  git -C "$C2" commit -q -am "chore: pin mid ($1)"
+  git -C "$C2" push -q origin main
+}
+clones() { REPOS_OWNERS='["c"]' REPOS_NESTED='["c/top"]' "$@"; }
+check "clones: each level's .git is a directory" [ -d "$C/.git" ] '&&' [ -d "$C/mid/.git" ] '&&' [ -d "$C/mid/leaf/.git" ]
+bump_c 2
+out=$(clones repos fetch 2>&1)
+code=$?
+printf '%s\n' "$out" | sed 's/^/      /'
+check "clones: fetch past new pins at every level, exit 0" [ "$code" -eq 0 ] '&&' has "c/top: fetched" '&&' \
+  has "c/top/mid: fetched" '&&' has "c/top/mid/leaf: fetched"
+bump_c 3
+out=$(clones repos pull 2>&1)
+code=$?
+printf '%s\n' "$out" | sed 's/^/      /'
+check "clones: pull past new pins at every level, exit 0" [ "$code" -eq 0 ] '&&' has "c/top: pulled 2" '&&' \
+  has "c/top/mid: pulled 2" '&&' has "c/top/mid/leaf: pulled 2"
+
 # Local-only members (`group add --local`): `[local "NAME"] path =` in a group's
 # .gitmodules, which no submodule command reads. l/top (no remote) holds solo,
 # a local-only member that is a group itself, holding the local-only inner and

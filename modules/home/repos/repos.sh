@@ -691,7 +691,13 @@ case $cmd in
         echo "$id: no remote"
         continue
       fi
-      if out=$(timeout 60 git -C "$dir" fetch --prune --quiet 2>&1); then
+      # --no-recurse-submodules here and in every fetch and pull below: repos
+      # visits each nested repository itself. Left to itself, git follows new
+      # pins into the submodules, and from a submodule's submodule on it finds
+      # only the absorbed layout: a member kept like a clone (its .git a
+      # directory) at that depth fails the whole fetch ("Could not access
+      # submodule").
+      if out=$(timeout 60 git -C "$dir" fetch --prune --quiet --no-recurse-submodules 2>&1); then
         echo "$id: fetched"
       else
         echo "$id: failed: $(head -n 1 <<<"$out")"
@@ -724,7 +730,7 @@ case $cmd in
         continue
       fi
       before=$(git -C "$dir" rev-parse HEAD)
-      if out=$(timeout 120 git -C "$dir" pull --ff-only --quiet 2>&1); then
+      if out=$(timeout 120 git -C "$dir" pull --ff-only --quiet --no-recurse-submodules 2>&1); then
         n=$(git -C "$dir" rev-list --count "$before..HEAD")
         if [ "$n" -eq 0 ]; then echo "$id: up to date"; else echo "$id: pulled $n"; fi
       else
@@ -803,7 +809,7 @@ case $cmd in
         continue
       fi
       # The remote's state now, not the last fetch's, to know what diverged.
-      if ! out=$(timeout 60 git -C "$dir" fetch --all --prune --quiet 2>&1); then
+      if ! out=$(timeout 60 git -C "$dir" fetch --all --prune --quiet --no-recurse-submodules 2>&1); then
         echo "$id: not pushed: fetch failed: $(first_error "$out")"
         refused=1
         continue
@@ -958,7 +964,7 @@ case $cmd in
       echo "$3 is not checked out"
       exit 3
     }
-    timeout 120 git -C "$dir" pull --ff-only 2>&1 || exit 3
+    timeout 120 git -C "$dir" pull --ff-only --no-recurse-submodules 2>&1 || exit 3
     ;;
   branch-switch)
     [ $# -eq 3 ] || usage
