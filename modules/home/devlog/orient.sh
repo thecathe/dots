@@ -245,7 +245,7 @@ notes_section() {
 workbench_section() {
   local lref=refs/heads/$workbench rref=refs/remotes/$remote/$workbench
   local have_l=0 have_r=0 ferr='' fnote='' ahead=0 behind=0 checkout state readme_ref
-  if ! ferr=$(timeout 15 git -C "$top" fetch --quiet --no-tags "$remote" "+$lref:$rref" 2>&1); then
+  if ! ferr=$(timeout 15 git -C "$top" fetch --quiet --no-tags --no-recurse-submodules "$remote" "+$lref:$rref" 2>&1); then
     if [[ $ferr == *"couldn't find remote ref"* ]]; then
       # Gone from the remote (or never there): drop a stale tracking ref, as --prune would.
       g update-ref -d "$rref" 2>/dev/null || true
@@ -320,7 +320,7 @@ push_workbench() {
   [[ $private == true ]] || fail 20 "$id is not private (gh says: $private); the workbench stays local" \
     "A public repository's workbench is not pushed without a decision from the author."
 
-  if ! ferr=$(timeout 30 git -C "$top" fetch --quiet --no-tags "$remote" "+$lref:$rref" 2>&1); then
+  if ! ferr=$(timeout 30 git -C "$top" fetch --quiet --no-tags --no-recurse-submodules "$remote" "+$lref:$rref" 2>&1); then
     if [[ $ferr == *"couldn't find remote ref"* ]]; then
       g update-ref -d "$rref" 2>/dev/null || true
     else
