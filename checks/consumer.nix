@@ -61,8 +61,10 @@
   in
     assert inputs.nixpkgs.lib.assertMsg (inputs.nixpkgs.lib.attrNames vscode.profiles == ["default" "haskell" "java" "python" "rocq"])
     "consumer-modules: unexpected profiles ${toString (inputs.nixpkgs.lib.attrNames vscode.profiles)}";
-    assert inputs.nixpkgs.lib.assertMsg (hm.config.dots.vscode.extraPath == [])
-    "consumer-modules: Erlang reached VS Code's PATH without an Erlang profile";
+    # Only what the enabled features ask for reaches VS Code's PATH: tex-fmt
+    # from latex (in `default`), and no Erlang without an Erlang profile.
+    assert inputs.nixpkgs.lib.assertMsg (map (p: p.pname or p.name) hm.config.dots.vscode.extraPath == ["tex-fmt"])
+    "consumer-modules: VS Code's PATH is ${toString (map (p: p.pname or p.name) hm.config.dots.vscode.extraPath)}, not just tex-fmt (Erlang without an Erlang profile?)";
     # LaTeX Workshop and vscode-pdf clash, so each profile has exactly one:
     # `default` carries latex, the others get vscode-pdf (groups.nix).
     assert let
