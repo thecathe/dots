@@ -833,7 +833,7 @@ onto_branch() {
   local dir=$1 b=$2 label=$3
   git -C "$dir" symbolic-ref -q HEAD >/dev/null && return 0
   [ -n "$b" ] || b=$(git -C "$dir" symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||')
-  git -C "$dir" fetch -q origin ${b:+"$b"} 2>/dev/null || true
+  git -C "$dir" fetch -q --no-recurse-submodules origin ${b:+"$b"} 2>/dev/null || true
   if [ -n "$b" ] && git -C "$dir" merge-base --is-ancestor HEAD "origin/$b" 2>/dev/null &&
     git -C "$dir" switch -q "$b" 2>/dev/null && git -C "$dir" merge -q --ff-only "origin/$b"; then
     echo "$label: was detached, now on $b"
@@ -1140,7 +1140,9 @@ move_clone() {
 # succeed; fail when everything in it is on a remote.
 unsafe() {
   local d=$1 n
-  if ! git -C "$d" fetch -q --all --prune 2>/dev/null; then
+  # Without git's submodule recursion: it reaches a member's member only in the
+  # absorbed layout, and would fail here on one kept like a clone (see repos).
+  if ! git -C "$d" fetch -q --all --prune --no-recurse-submodules 2>/dev/null; then
     echo "the fetch failed, so what the remote has is not known"
     return 0
   fi
