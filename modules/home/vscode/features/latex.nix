@@ -1,4 +1,8 @@
 {pkgs, ...}: {
+  # The formatter LaTeX Workshop runs (`formatting.latex` below); on VS Code's
+  # PATH so Format Document works without a project devShell.
+  extraPath = [pkgs.tex-fmt];
+
   extensions =
     [
       pkgs.vscode-extensions.james-yu.latex-workshop
@@ -8,10 +12,17 @@
     "[latex]" = {
       "editor" = {
         "foldingStrategy" = "indentation";
-        "wordWrap" = "wordWrapColumn";
+        # `bounded` wraps at whichever is smaller, the viewport or the
+        # column, so a narrow pane still wraps. Alt+Z toggles between this
+        # and off; `wordWrapColumn` would only ever wrap at column 72.
+        "wordWrap" = "bounded";
         "wordWrapColumn" = 72;
         "rulers" = [72];
         "defaultFormatter" = "James-Yu.latex-workshop";
+        # Formatting is on request only (Format Document, Shift+Alt+F), not
+        # on every save, which is also what compiles.
+        "formatOnSave" = false;
+        "formatOnPaste" = false;
       };
     };
     "workbench" = {
@@ -20,7 +31,13 @@
       };
     };
     "latex-workshop" = {
-      "editor.wordWrap" = "on";
+      "formatting" = {
+        # The extension's default is "none", which makes a format request
+        # (including formatOnSave) fail with "Please set your LaTeX
+        # formatter". tex-fmt runs with `--nowrap` by default here, so it
+        # leaves line breaks alone.
+        "latex" = "tex-fmt";
+      };
       "intellisense.unimathsymbols.enabled" = true;
       "linting.chktex.convertOutput.column.enabled" = false;
       "latex" = {
