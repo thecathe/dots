@@ -120,11 +120,11 @@
           "enabled": true
         },
         {
-          "id": "dotsServices",
+          "id": "dotsRepos",
           "enabled": true
         },
         {
-          "id": "dotsRepos",
+          "id": "dotsServices",
           "enabled": true
         },
         {
@@ -270,11 +270,11 @@
           "enabled": true
         },
         {
-          "id": "dotsServices",
+          "id": "dotsRepos",
           "enabled": true
         },
         {
-          "id": "dotsRepos",
+          "id": "dotsServices",
           "enabled": true
         },
         "notificationButton",
