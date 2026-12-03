@@ -2032,7 +2032,11 @@ group_act_cmd() { # group_act_cmd fetch|pull|push ARGS...
 #             Nix's ${config.home.homeDirectory}/), a VS Code workspace's
 #             folder (relative to its file), a manifest's `repos` key whose
 #             repository is cloned at another place, or a `repos` ID of three
-#             parts or more in backquotes (`owner/group/member`)
+#             parts or more in backquotes (`owner/group/member`). Not one: a
+#             workspace folder inside a `repos` key of a manifest.json beside
+#             it whose repository is cloned nowhere here (`code-workspace`
+#             clones it when the workspace is opened), and anything on a line
+#             that says `group doctor: ignore` (an example of a wrong path)
 #   registry  a group here with a remote and no entry in the devlog's registry
 # `--only KIND,...` runs those parts alone (layout, members, claude, mentions,
 # registry). Exit 0 when nothing is found, 1 when something is.
@@ -2233,9 +2237,29 @@ missing_repo() {
   local rest=${1#"$2"/}
   printf '%s\n' "${rest%%/*}"
 }
+# ignored_lines FILE: the numbers of its lines that say `group doctor: ignore`,
+# each between colons (":12:"), for a substring test.
+ignored_lines() { grep -n -F 'group doctor: ignore' "$1" 2>/dev/null | cut -d: -f1 | sed 's/.*/:&:/'; }
+# on_demand WORKSPACE PATH: exit 0 when PATH lies in a `repos` key of the
+# manifest.json beside the workspace file and that repository is cloned nowhere
+# here, so `code-workspace` clones it when the workspace is opened. One cloned
+# at another place is drift (the manifest's own check names it too).
+on_demand() {
+  local manifest rel k url
+  manifest=$(dirname "$1")/manifest.json
+  jq -e '.repos | type == "object"' "$manifest" >/dev/null 2>&1 || return 1
+  rel=${2#"$HOME"/}
+  [ "$rel" != "$2" ] || return 1
+  while IFS=$'\t' read -r k url; do
+    case $rel in "$k" | "$k"/*) ;; *) continue ;; esac
+    [ ! -e "$HOME/$k" ] && [ -z "$(clones_of "$(url_key "$url")" | head -n 1)" ]
+    return
+  done < <(jq -r '.repos | to_entries[] | select(.value | type == "string") | [.key, .value] | @tsv' "$manifest")
+  return 1
+}
 doctor_mentions() {
   [ -n "$mention_places" ] || return 0
-  local file line text p dir k url c root_rel pat idpat
+  local file line text p dir k url c root_rel pat idpat ignored
   # A repos ID of three parts or more, in backquotes (matched literally).
   # shellcheck disable=SC2016
   idpat='`[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+`'
@@ -2245,7 +2269,9 @@ doctor_mentions() {
   pat="($HOME|~|[\$]HOME|[\$][{]HOME[}]|[\$][{]config[.]home[.]homeDirectory[}])/$root_rel/[^][ \"'\`()<>|,;]*"
   while IFS= read -r file; do
     grep -Iq . "$file" 2>/dev/null || continue # text only
+    ignored=$(ignored_lines "$file")
     while IFS=: read -r line text; do
+      [[ $ignored != *":$line:"* ]] || continue
       p=$text
       # shellcheck disable=SC2016,SC2088 # the spellings, matched literally
       case $p in
@@ -2270,6 +2296,7 @@ doctor_mentions() {
       finding mention "$(tilde "$file"):$line" "$(tilde "$p") does not exist$([ -z "$c" ] || echo "; $(tilde "$c") has its name")"
     done < <(grep -n -o -E "$pat" "$file" 2>/dev/null | sort -u)
     while IFS=: read -r line text; do
+      [[ $ignored != *":$line:"* ]] || continue
       k=${text//\`/}
       [ -d "$repos_root/${k%%/*}" ] || continue
       [ -e "$repos_root/$k" ] || finding mention "$(tilde "$file"):$line" "the repos ID $k names no repository here"
@@ -2279,9 +2306,11 @@ doctor_mentions() {
         # A workspace's folders, relative to the file (VS Code's own way).
         dir=$(dirname "$file")
         while IFS=: read -r line text; do
+          [[ $ignored != *":$line:"* ]] || continue
           p=$(sed -E 's/^"path"[[:space:]]*:[[:space:]]*"(.*)"$/\1/' <<<"$text")
           case $p in /*) ;; *) p=$dir/$p ;; esac
           [ ! -e "$p" ] || continue
+          ! on_demand "$file" "$(realpath -m -- "$p")" || continue
           c=$(clones_named "${p##*/}" | head -n 1)
           finding mention "$(tilde "$file"):$line" "the folder $(tilde "$(realpath -m -- "$p")") does not exist$([ -z "$c" ] || echo "; $(tilde "$c") has its name")"
         done < <(grep -n -o -E '"path"[[:space:]]*:[[:space:]]*"[^"]*"' "$file")

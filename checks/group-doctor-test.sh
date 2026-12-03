@@ -193,14 +193,20 @@ cat >"$mdir/home.nix" <<'EOF'
   c = "$HOME/git/o/grp";
   d = "~/git/o/${name}";
   e = the ID `o/grp/nope` and `o/grp/m` and `someone/else/x`.
+  f = "~/git/o/example-of-a-wrong-path"; `o/grp/example` <!-- group doctor: ignore -->
 EOF
 cat >"$mdir/vscode/w.code-workspace" <<'EOF'
 { "folders": [
     { "path": "../../home/git/o/grp" },
-    { "path": "../../home/git/o/nowhere" }
+    { "path": "../../home/git/o/nowhere" },
+    { "path": "../../home/git/o/never/sub" },
+    { "path": "../../home/git/o/m-old" },
+    { "path": "../../home/git/o/ignored" } // group doctor: ignore
 ] }
 EOF
 printf '{"repos": {"git/o/m-old": "%s", "git/o/never": "%s"}}\n' "$R/m.git" "$R/never.git" >"$mdir/manifest.json"
+# The workspace's manifest, beside it: code-workspace clones `never` on demand.
+cp "$mdir/manifest.json" "$mdir/vscode/manifest.json"
 export GROUP_MENTIONS=$mdir
 json=$(group doctor --json --only mentions)
 out=$(jq -r '.findings[] | "\(.place)|\(.what)"' <<<"$json")
@@ -212,7 +218,13 @@ check "mention: a repos ID of three parts that names nothing" has "$mdir/home.ni
 check "mention: a VS Code folder, relative to its file" has "$mdir/vscode/w.code-workspace:3|the folder ~/git/o/nowhere does not exist" '&&' \
   not hasre 'w.code-workspace:2'
 check "mention: a manifest key whose repository is cloned elsewhere, not one never cloned" \
-  has "$mdir/manifest.json|the repos key git/o/m-old does not exist; remotes/m is at ~/git/o/grp/m" '&&' not hasre 'never'
+  has "$mdir/manifest.json|the repos key git/o/m-old does not exist; remotes/m is at ~/git/o/grp/m" '&&' not hasre '^[^|]*manifest.json\|.*never'
+check "mention: a workspace folder in a manifest key cloned nowhere here is nothing (cloned when opened)" \
+  not hasre 'w.code-workspace:4'
+check "mention: a workspace folder in a manifest key whose repository is cloned elsewhere is still drift" \
+  has "$mdir/vscode/w.code-workspace:5|the folder ~/git/o/m-old does not exist"
+check "mention: a line that says group doctor: ignore is skipped, in any kind of file" \
+  not hasre 'home.nix:6' '&&' not hasre 'w.code-workspace:6'
 export GROUP_MENTIONS=""
 
 # --- registry: a group with a remote and no entry.
