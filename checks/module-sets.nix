@@ -99,7 +99,7 @@
     claude = c: c.programs.claude-code.enable;
     obsidian = c: c.programs.obsidian.enable;
   };
-  homeOptIn = ["vscode" "dictation" "globalprotect" "repos" "group" "rebuild" "servicesCli"];
+  homeOptIn = ["vscode" "dictation" "globalprotect" "repos" "group" "rebuild" "servicesCli" "epi"];
 
   nixosAreas = {
     direnv = c: c.programs.direnv.enable;
@@ -251,6 +251,63 @@ in {
         test -x ${import ../tools/check/package.nix {inherit pkgs;}}/bin/check
         touch $out
       '';
+
+  # dots.epi, the opt-in `epi` CLI: off, nothing of it is there; on, the package the
+  # host supplied is installed and EPI_FOREST is set for shells and for the systemd
+  # user session; on without a package or a forest, an assertion says so (dots does
+  # not take epi as an input, so there is no default package to fall back on).
+  module-sets-epi = let
+    stub = pkgs.writeShellScriptBin "epi" "exit 0";
+    on = extra: home [dots.homeModules.default {dots.epi.enable = true;} extra];
+    full = on {
+      dots.epi.package = stub;
+      dots.epi.forest = "/srv/notes";
+    };
+    # home-manager throws before it hands back a configuration that fails an
+    # assertion, so the failing cases evaluate the module alone, over stand-ins for
+    # the four options it sets, and read its assertions there.
+    stand-ins = {
+      options = with lib.types; {
+        assertions = lib.mkOption {
+          type = listOf unspecified;
+          default = [];
+        };
+        home.packages = lib.mkOption {
+          type = listOf package;
+          default = [];
+        };
+        home.sessionVariables = lib.mkOption {
+          type = attrsOf str;
+          default = {};
+        };
+        systemd.user.sessionVariables = lib.mkOption {
+          type = attrsOf str;
+          default = {};
+        };
+      };
+    };
+    alone' = extra: (lib.evalModules {modules = [../modules/home/epi stand-ins {dots.epi.enable = true;} extra];}).config;
+    failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+    mentions = word: c: lib.any (lib.hasInfix word) (failed c);
+  in
+    assert written "epi" "EPI_FOREST is set with dots.epi off" (!(alone.home.sessionVariables ? EPI_FOREST) && !(alone.systemd.user.sessionVariables ? EPI_FOREST));
+    assert written "epi" "the supplied package is not installed" (lib.elem stub full.home.packages);
+    assert written "epi" "EPI_FOREST is not the forest for shells and systemd" (full.home.sessionVariables.EPI_FOREST or null == "/srv/notes" && full.systemd.user.sessionVariables.EPI_FOREST or null == "/srv/notes");
+    assert written "epi" "a full configuration fails an assertion of the module alone: ${toString (failed (alone' {
+      dots.epi = {
+        package = stub;
+        forest = "/srv/notes";
+      };
+    }))}" (failed (alone' {
+        dots.epi = {
+          package = stub;
+          forest = "/srv/notes";
+        };
+      })
+      == []);
+    assert written "epi" "no assertion names the missing package" (mentions "dots.epi.package" (alone' {dots.epi.forest = "/srv/notes";}));
+    assert written "epi" "no assertion names the missing forest" (mentions "dots.epi.forest" (alone' {dots.epi.package = stub;}));
+      pkgs.writeText "module-sets-epi" "ok";
 
   # Profiles (modules/nixos/profiles): off by default, on when asked, and a host's
   # own plain assignment beats every value a profile sets, including the two it
