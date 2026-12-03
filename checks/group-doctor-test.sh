@@ -123,7 +123,7 @@ check "layout: another case is the same repository, and the spelling is said" \
   has "carry|~/git/o/grp|desk carries m in remotes/grp, this host does not|group -C ~/git/o/grp select m && group -C ~/git/o/grp sync"
 mv "$G/grp" "$G/grp-elsewhere"
 out=$(group doctor --only layout)
-check "layout: ...and a clone at another place is found in any case" has "    group move ~/git/o/grp-elsewhere ~/git/o/grp"
+check "layout: ...and a clone at another place is found in any case" has "  → group move ~/git/o/grp-elsewhere ~/git/o/grp"
 mv "$G/grp-elsewhere" "$G/grp"
 git -C "$G/grp" remote set-url origin "$R/grp.git"
 
@@ -132,7 +132,7 @@ git -C "$G/grp" config submodule.m.active true
 git clone -q "$R/m.git" "$G/m-by-hand"
 out=$(group doctor --only members)
 check "member: not at its path, its clone elsewhere, with the move" \
-  has "member: ~/git/o/grp/m: not here, but remotes/m is cloned at ~/git/o/m-by-hand" '&&' has "    group move ~/git/o/m-by-hand ~/git/o/grp/m"
+  has "member  ~/git/o/grp/m" '&&' has "  not here, but remotes/m is cloned at ~/git/o/m-by-hand" '&&' has "  → group move ~/git/o/m-by-hand ~/git/o/grp/m"
 # The move doctor names: onto the member's own path (the empty folder git
 # leaves), the clone takes its place and is selected; the group is not changed.
 git -C "$G/grp" config --unset submodule.m.active
@@ -156,7 +156,7 @@ rmdir "$G/grp/m"
 mv "$G/m-back" "$G/grp/m"
 git -C "$G/grp/m" remote set-url origin "$R/other.git"
 out=$(group doctor --only members)
-check "member: its path holds another repository" has "member: ~/git/o/grp/m: the group records remotes/m here, and remotes/other is here"
+check "member: its path holds another repository" has "member  ~/git/o/grp/m" '&&' has "  the group records remotes/m here, and remotes/other is here"
 git -C "$G/grp/m" remote set-url origin "$R/m.git"
 
 # --- this host's own record names a place the group has left.
@@ -193,14 +193,20 @@ cat >"$mdir/home.nix" <<'EOF'
   c = "$HOME/git/o/grp";
   d = "~/git/o/${name}";
   e = the ID `o/grp/nope` and `o/grp/m` and `someone/else/x`.
+  f = "~/git/o/example-of-a-wrong-path"; `o/grp/example` <!-- group doctor: ignore -->
 EOF
 cat >"$mdir/vscode/w.code-workspace" <<'EOF'
 { "folders": [
     { "path": "../../home/git/o/grp" },
-    { "path": "../../home/git/o/nowhere" }
+    { "path": "../../home/git/o/nowhere" },
+    { "path": "../../home/git/o/never/sub" },
+    { "path": "../../home/git/o/m-old" },
+    { "path": "../../home/git/o/ignored" } // group doctor: ignore
 ] }
 EOF
 printf '{"repos": {"git/o/m-old": "%s", "git/o/never": "%s"}}\n' "$R/m.git" "$R/never.git" >"$mdir/manifest.json"
+# The workspace's manifest, beside it: code-workspace clones `never` on demand.
+cp "$mdir/manifest.json" "$mdir/vscode/manifest.json"
 export GROUP_MENTIONS=$mdir
 json=$(group doctor --json --only mentions)
 out=$(jq -r '.findings[] | "\(.place)|\(.what)"' <<<"$json")
@@ -212,14 +218,21 @@ check "mention: a repos ID of three parts that names nothing" has "$mdir/home.ni
 check "mention: a VS Code folder, relative to its file" has "$mdir/vscode/w.code-workspace:3|the folder ~/git/o/nowhere does not exist" '&&' \
   not hasre 'w.code-workspace:2'
 check "mention: a manifest key whose repository is cloned elsewhere, not one never cloned" \
-  has "$mdir/manifest.json|the repos key git/o/m-old does not exist; remotes/m is at ~/git/o/grp/m" '&&' not hasre 'never'
+  has "$mdir/manifest.json|the repos key git/o/m-old does not exist; remotes/m is at ~/git/o/grp/m" '&&' not hasre '^[^|]*manifest.json\|.*never'
+check "mention: a workspace folder in a manifest key cloned nowhere here is nothing (cloned when opened)" \
+  not hasre 'w.code-workspace:4'
+check "mention: a workspace folder in a manifest key whose repository is cloned elsewhere is still drift" \
+  has "$mdir/vscode/w.code-workspace:5|the folder ~/git/o/m-old does not exist"
+check "mention: a line that says group doctor: ignore is skipped, in any kind of file" \
+  not hasre 'home.nix:6' '&&' not hasre 'w.code-workspace:6'
 export GROUP_MENTIONS=""
 
 # --- registry: a group with a remote and no entry.
 reg=$root/registry.toml
 printf '[repos."remotes/other"]\ndevlog = false\n' >"$reg"
 out=$(GROUP_REGISTRY=$reg group doctor --only registry)
-check "registry: a group with no entry" has "registry: ~/git/o/grp: the group remotes/grp has no entry in $reg"
+check "registry: a group with no entry" has "registry  ~/git/o/grp" '&&' has "  the group remotes/grp has no entry in $reg" '&&' \
+  has "  → add [repos.\"remotes/grp\"] (devlog = false unless it has a folder of its own)" '&&' has "1 finding: 1 registry"
 printf '[repos."remotes/grp"]\ndevlog = false\n' >>"$reg"
 out=$(GROUP_REGISTRY=$reg group doctor --only registry)
 check "registry: with its entry, nothing (a member that is no group needs none)" [ $? -eq 0 ] '&&' has "nothing out of place"
@@ -228,6 +241,21 @@ check "registry: with its entry, nothing (a member that is no group needs none)"
 json=$(group doctor --json)
 check "all: every part runs; m is carried here now, so no carry finding" [ "$(kinds)" = "layout,layout,claude" ] '&&' \
   [ "$(jq -r '[.findings[].place] | join(",")' <<<"$json")" = "~/git/o/gone,~/git/o/loc,$GROUP_CLAUDE_DIR/projects/-old" ]
+
+# --- the text for a person: a block per finding, clauses on lines of their own, a count.
+out=$(group doctor --color=never)
+check "text: kind and place, then each clause on its own line, the hint after an arrow" \
+  has "claude  $GROUP_CLAUDE_DIR/projects/-old" '&&' has "  kept for ~/old/place/grp, which is gone" '&&' \
+  has "  ~/git/o/grp has its name" '&&' hasre '^  → merge it into '
+check "text: a blank line between findings, and a count by kind at the end" \
+  [ "$(grep -c '^$' <<<"$out")" -eq 3 ] '&&' [ "$(tail -n 1 <<<"$out")" = "3 findings: 1 claude, 2 layout" ]
+piped=$(group doctor)
+check "text: no colour when piped, nor with --color=never" not hasre $'\e' '&&' [ "$piped" = "$out" ]
+out=$(group doctor --color=always)
+check "text: --color=always colours the kind, the paths and the hint" hasre $'\e\\[1;34mclaude\e\\[0m' '&&' \
+  hasre $'\e\\[36m~/old/place/grp\e\\[0m' '&&' hasre $'\e\\[32m→ '
+out=$(group doctor --json --color=always)
+check "text: --json is never coloured" not hasre $'\e'
 rm -rf "$GROUP_CLAUDE_DIR" "$store/desk"
 out=$(group doctor)
 check "all: nothing left, exit 0" [ $? -eq 0 ] '&&' [ "$out" = "nothing out of place" ]

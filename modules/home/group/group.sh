@@ -45,7 +45,7 @@
 #                                        references point at, and the groups that hold those
 #
 # Checking, read-only (see "doctor" further down):
-#   group doctor [--json] [--only KIND,...]
+#   group doctor [--json] [--only KIND,...] [--color=auto|always|never]
 #                                        what no longer matches the places repositories are in:
 #                                        another host's layout, members moved by hand, Claude
 #                                        Code's folders, the `mentions` files, the registry
@@ -146,7 +146,8 @@ usage: group [-C DIR] [status] [-r] [-a] [--json] the group's members, with -r t
        group move [-n] SRC DEST                move a repository in, out of or between groups
        group [-C DIR] rename [-n] [DIR] NAME   rename its GitHub repository; origin, .gitmodules, store follow
        group [-C DIR] push|pull|fetch [-n]     the whole group, its references and what holds them
-       group doctor [--json] [--only KIND,...] what no longer matches where repositories are (read-only)
+       group doctor [--json] [--only KIND,...] [--color=WHEN]  what no longer matches where repositories
+                                               are (read-only); WHEN is auto (a terminal, no NO_COLOR), always, never
 NAME is a member's path, or its name in .gitmodules; `papers/survey-beam` goes through the member `papers`.
 The store is GROUP_STORE (dots.group.store), this host's file in it GROUP_STORE_FILE ({host}: the host,
 default hosts/{host}.conf); this host is GROUP_HOST, else its hostname.
@@ -2032,10 +2033,20 @@ group_act_cmd() { # group_act_cmd fetch|pull|push ARGS...
 #             Nix's ${config.home.homeDirectory}/), a VS Code workspace's
 #             folder (relative to its file), a manifest's `repos` key whose
 #             repository is cloned at another place, or a `repos` ID of three
-#             parts or more in backquotes (`owner/group/member`)
+#             parts or more in backquotes (`owner/group/member`). Not one: a
+#             workspace folder inside a `repos` key of a manifest.json beside
+#             it whose repository is cloned nowhere here (`code-workspace`
+#             clones it when the workspace is opened), and anything on a line
+#             that says `group doctor: ignore` (an example of a wrong path)
 #   registry  a group here with a remote and no entry in the devlog's registry
 # `--only KIND,...` runs those parts alone (layout, members, claude, mentions,
 # registry). Exit 0 when nothing is found, 1 when something is.
+#
+# Printed for a person: one block per finding with a blank line between them,
+# each clause of `what` (joined by "; ") on a line of its own, the hint after an
+# arrow, then a count by kind. Coloured on a terminal (the kind, paths, the
+# hint) unless NO_COLOR is set; --color=always|never overrides. --json is the
+# same findings, never coloured, for scripts.
 claude_dir=${GROUP_CLAUDE_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}}
 registry=${GROUP_REGISTRY:-${GROUP_DEFAULT_REGISTRY:-}}
 
@@ -2233,9 +2244,29 @@ missing_repo() {
   local rest=${1#"$2"/}
   printf '%s\n' "${rest%%/*}"
 }
+# ignored_lines FILE: the numbers of its lines that say `group doctor: ignore`,
+# each between colons (":12:"), for a substring test.
+ignored_lines() { grep -n -F 'group doctor: ignore' "$1" 2>/dev/null | cut -d: -f1 | sed 's/.*/:&:/'; }
+# on_demand WORKSPACE PATH: exit 0 when PATH lies in a `repos` key of the
+# manifest.json beside the workspace file and that repository is cloned nowhere
+# here, so `code-workspace` clones it when the workspace is opened. One cloned
+# at another place is drift (the manifest's own check names it too).
+on_demand() {
+  local manifest rel k url
+  manifest=$(dirname "$1")/manifest.json
+  jq -e '.repos | type == "object"' "$manifest" >/dev/null 2>&1 || return 1
+  rel=${2#"$HOME"/}
+  [ "$rel" != "$2" ] || return 1
+  while IFS=$'\t' read -r k url; do
+    case $rel in "$k" | "$k"/*) ;; *) continue ;; esac
+    [ ! -e "$HOME/$k" ] && [ -z "$(clones_of "$(url_key "$url")" | head -n 1)" ]
+    return
+  done < <(jq -r '.repos | to_entries[] | select(.value | type == "string") | [.key, .value] | @tsv' "$manifest")
+  return 1
+}
 doctor_mentions() {
   [ -n "$mention_places" ] || return 0
-  local file line text p dir k url c root_rel pat idpat
+  local file line text p dir k url c root_rel pat idpat ignored
   # A repos ID of three parts or more, in backquotes (matched literally).
   # shellcheck disable=SC2016
   idpat='`[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+`'
@@ -2245,7 +2276,9 @@ doctor_mentions() {
   pat="($HOME|~|[\$]HOME|[\$][{]HOME[}]|[\$][{]config[.]home[.]homeDirectory[}])/$root_rel/[^][ \"'\`()<>|,;]*"
   while IFS= read -r file; do
     grep -Iq . "$file" 2>/dev/null || continue # text only
+    ignored=$(ignored_lines "$file")
     while IFS=: read -r line text; do
+      [[ $ignored != *":$line:"* ]] || continue
       p=$text
       # shellcheck disable=SC2016,SC2088 # the spellings, matched literally
       case $p in
@@ -2270,6 +2303,7 @@ doctor_mentions() {
       finding mention "$(tilde "$file"):$line" "$(tilde "$p") does not exist$([ -z "$c" ] || echo "; $(tilde "$c") has its name")"
     done < <(grep -n -o -E "$pat" "$file" 2>/dev/null | sort -u)
     while IFS=: read -r line text; do
+      [[ $ignored != *":$line:"* ]] || continue
       k=${text//\`/}
       [ -d "$repos_root/${k%%/*}" ] || continue
       [ -e "$repos_root/$k" ] || finding mention "$(tilde "$file"):$line" "the repos ID $k names no repository here"
@@ -2279,9 +2313,11 @@ doctor_mentions() {
         # A workspace's folders, relative to the file (VS Code's own way).
         dir=$(dirname "$file")
         while IFS=: read -r line text; do
+          [[ $ignored != *":$line:"* ]] || continue
           p=$(sed -E 's/^"path"[[:space:]]*:[[:space:]]*"(.*)"$/\1/' <<<"$text")
           case $p in /*) ;; *) p=$dir/$p ;; esac
           [ ! -e "$p" ] || continue
+          ! on_demand "$file" "$(realpath -m -- "$p")" || continue
           c=$(clones_named "${p##*/}" | head -n 1)
           finding mention "$(tilde "$file"):$line" "the folder $(tilde "$(realpath -m -- "$p")") does not exist$([ -z "$c" ] || echo "; $(tilde "$c") has its name")"
         done < <(grep -n -o -E '"path"[[:space:]]*:[[:space:]]*"[^"]*"' "$file")
@@ -2314,11 +2350,32 @@ doctor_registry() {
   done
 }
 
+# doctor_print FINDINGS COLOUR: the findings (a JSON array) for a person; with
+# COLOUR true, in colour. A path is a word that starts with ~/ or /.
+doctor_print() {
+  local e="" n
+  [ "$2" = true ] && e=$'\e'
+  n=$(jq -r 'length' <<<"$1")
+  jq -r --arg e "$e" --arg n "$n" '
+    def c($code): if $e == "" then "" else $e + "[" + $code + "m" end;
+    def off: c("0");
+    def kindc: {layout: "1;35", carry: "1;35", member: "1;34", claude: "1;34", mention: "1;33", registry: "1;31"}[.] // "1";
+    def paths: if $e == "" then . else gsub("(?<s>^|[ (])(?<p>~?/[^ ,;()]*[^ ,;().:])"; .s + c("36") + .p + off) end;
+    (map(
+      (.kind as $k | c($k | kindc) + $k + off) + "  " + c("1") + .place + off + "\n"
+      + (.what | split("; ") | map("  " + paths) | join("\n"))
+      + (if .hint then "\n  " + c("32") + "→ " + .hint + off else "" end)
+    ) | join("\n\n"))
+    + "\n\n" + $n + " finding" + (if $n == "1" then "" else "s" end) + ": "
+    + (group_by(.kind) | map("\(length) \(.[0].kind)") | join(", "))
+  ' <<<"$1"
+}
 doctor_cmd() {
-  local json=false only="" part found
+  local json=false only="" part found colour=auto
   while [ $# -gt 0 ]; do
     case $1 in
       --json) json=true ;;
+      --color=auto | --color=always | --color=never) colour=${1#--color=} ;;
       --only)
         [ $# -ge 2 ] || usage
         only=$2
@@ -2339,7 +2396,10 @@ doctor_cmd() {
   elif [ "$found" = "[]" ]; then
     echo "nothing out of place"
   else
-    jq -r '.[] | "\(.kind): \(.place): \(.what)" + (if .hint then "\n    \(.hint)" else "" end)' <<<"$found"
+    if [ "$colour" = auto ]; then
+      if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then colour=always; else colour=never; fi
+    fi
+    doctor_print "$found" "$([ "$colour" = always ] && echo true || echo false)"
   fi
   [ "$found" = "[]" ]
 }
