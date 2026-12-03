@@ -45,7 +45,7 @@
 #                                        references point at, and the groups that hold those
 #
 # Checking, read-only (see "doctor" further down):
-#   group doctor [--json] [--only KIND,...]
+#   group doctor [--json] [--only KIND,...] [--color=auto|always|never]
 #                                        what no longer matches the places repositories are in:
 #                                        another host's layout, members moved by hand, Claude
 #                                        Code's folders, the `mentions` files, the registry
@@ -146,7 +146,8 @@ usage: group [-C DIR] [status] [-r] [-a] [--json] the group's members, with -r t
        group move [-n] SRC DEST                move a repository in, out of or between groups
        group [-C DIR] rename [-n] [DIR] NAME   rename its GitHub repository; origin, .gitmodules, store follow
        group [-C DIR] push|pull|fetch [-n]     the whole group, its references and what holds them
-       group doctor [--json] [--only KIND,...] what no longer matches where repositories are (read-only)
+       group doctor [--json] [--only KIND,...] [--color=WHEN]  what no longer matches where repositories
+                                               are (read-only); WHEN is auto (a terminal, no NO_COLOR), always, never
 NAME is a member's path, or its name in .gitmodules; `papers/survey-beam` goes through the member `papers`.
 The store is GROUP_STORE (dots.group.store), this host's file in it GROUP_STORE_FILE ({host}: the host,
 default hosts/{host}.conf); this host is GROUP_HOST, else its hostname.
@@ -2040,6 +2041,12 @@ group_act_cmd() { # group_act_cmd fetch|pull|push ARGS...
 #   registry  a group here with a remote and no entry in the devlog's registry
 # `--only KIND,...` runs those parts alone (layout, members, claude, mentions,
 # registry). Exit 0 when nothing is found, 1 when something is.
+#
+# Printed for a person: one block per finding with a blank line between them,
+# each clause of `what` (joined by "; ") on a line of its own, the hint after an
+# arrow, then a count by kind. Coloured on a terminal (the kind, paths, the
+# hint) unless NO_COLOR is set; --color=always|never overrides. --json is the
+# same findings, never coloured, for scripts.
 claude_dir=${GROUP_CLAUDE_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}}
 registry=${GROUP_REGISTRY:-${GROUP_DEFAULT_REGISTRY:-}}
 
@@ -2343,11 +2350,32 @@ doctor_registry() {
   done
 }
 
+# doctor_print FINDINGS COLOUR: the findings (a JSON array) for a person; with
+# COLOUR true, in colour. A path is a word that starts with ~/ or /.
+doctor_print() {
+  local e="" n
+  [ "$2" = true ] && e=$'\e'
+  n=$(jq -r 'length' <<<"$1")
+  jq -r --arg e "$e" --arg n "$n" '
+    def c($code): if $e == "" then "" else $e + "[" + $code + "m" end;
+    def off: c("0");
+    def kindc: {layout: "1;35", carry: "1;35", member: "1;34", claude: "1;34", mention: "1;33", registry: "1;31"}[.] // "1";
+    def paths: if $e == "" then . else gsub("(?<s>^|[ (])(?<p>~?/[^ ,;()]*[^ ,;().:])"; .s + c("36") + .p + off) end;
+    (map(
+      (.kind as $k | c($k | kindc) + $k + off) + "  " + c("1") + .place + off + "\n"
+      + (.what | split("; ") | map("  " + paths) | join("\n"))
+      + (if .hint then "\n  " + c("32") + "→ " + .hint + off else "" end)
+    ) | join("\n\n"))
+    + "\n\n" + $n + " finding" + (if $n == "1" then "" else "s" end) + ": "
+    + (group_by(.kind) | map("\(length) \(.[0].kind)") | join(", "))
+  ' <<<"$1"
+}
 doctor_cmd() {
-  local json=false only="" part found
+  local json=false only="" part found colour=auto
   while [ $# -gt 0 ]; do
     case $1 in
       --json) json=true ;;
+      --color=auto | --color=always | --color=never) colour=${1#--color=} ;;
       --only)
         [ $# -ge 2 ] || usage
         only=$2
@@ -2368,7 +2396,10 @@ doctor_cmd() {
   elif [ "$found" = "[]" ]; then
     echo "nothing out of place"
   else
-    jq -r '.[] | "\(.kind): \(.place): \(.what)" + (if .hint then "\n    \(.hint)" else "" end)' <<<"$found"
+    if [ "$colour" = auto ]; then
+      if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then colour=always; else colour=never; fi
+    fi
+    doctor_print "$found" "$([ "$colour" = always ] && echo true || echo false)"
   fi
   [ "$found" = "[]" ]
 }
