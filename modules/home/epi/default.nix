@@ -9,7 +9,7 @@
 # The note window, epi-window, comes from the host the same way. epi owns it
 # (its nvim config, its tests); dots owns only what is the desktop's: the
 # terminal it runs in, the niri rule that floats and docks it, and launcher
-# entries for its two modes. No key binding yet: which mode gets one is open.
+# entries and niri keys for its two modes (Mod+N scratch, Mod+Shift+N tree).
 {
   config,
   lib,
@@ -23,6 +23,19 @@
   # never has it (seen on 2026-12-04, after a rebuild without a re-login).
   appId = "epi";
   launch = mode: "kitty --class ${appId} -e epi-window ${mode} --forest ${cfg.forest}";
+  # The keys, in a binds file of their own that niri's config includes: binds in
+  # an included file are merged into the main `binds` block, where a second block
+  # would be an error (as for dictation's). builtins.toFile, not pkgs.writeText:
+  # the text names no store path, and the module stays free of pkgs.
+  bind = mode: key:
+    lib.optionalString (key != null) ''
+      ${"    "}${key} hotkey-overlay-title="epi: a note (${mode})" { spawn "kitty" "--class" "${appId}" "-e" "epi-window" "${mode}" "--forest" "${cfg.forest}"; }
+    '';
+  bindsFile = builtins.toFile "epi-binds.kdl" ''
+    // The epi note window (modules/home/epi).
+    binds {
+    ${bind "scratch" cfg.window.keys.scratch}${bind "tree" cfg.window.keys.tree}}
+  '';
   entry = mode: what: {
     name = "epi note (${mode})";
     comment = what;
@@ -74,6 +87,19 @@ in {
       default = "right";
       description = "The side of the screen niri docks the note window to.";
     };
+
+    window.keys = {
+      scratch = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = "Mod+N";
+        description = "The niri key that opens the note window in scratch mode; null for none.";
+      };
+      tree = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = "Mod+Shift+N";
+        description = "The niri key that opens the note window in tree mode; null for none.";
+      };
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -108,6 +134,7 @@ in {
           default-window-height { proportion 0.94; }
           default-floating-position x=16 y=16 relative-to="top-${cfg.window.side}"
       }
+      ${lib.optionalString (cfg.window.keys.scratch != null || cfg.window.keys.tree != null) ''include "${bindsFile}"''}
     '';
   };
 }
