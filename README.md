@@ -53,7 +53,7 @@ without `mkForce`: for example `dots.dank.enable = false;` on a laptop without t
 by default. Those that are personal to the author's setup, or reach beyond the machine, are off by default and a
 host turns them on: `dots.claude` (home and NixOS), `dots.obsidian`, and on NixOS `dots.media` and
 `dots.tailscale`, besides the ones that were always opt-in (`dots.vscode` (`homeModules.default` turns it on),
-`dictation`, `globalprotect`, `repos`, `rebuild`, `epi` (the host supplies its package), and on NixOS `docker`, `samba`, `torrent`, `waydroid`, `immich`,
+`dictation`, `globalprotect`, `repos`, `rebuild`, `epi` (the host supplies its packages), and on NixOS `docker`, `samba`, `torrent`, `waydroid`, `immich`,
 `gpuScreenRecorder`). `dots.flameshot` is on by default (a host with more than one output also needs
 `dots.flameshot.wlrScreenshotPortal`, see its description). `devlog` is gated by its clone directory. The generated
 [options reference](https://github.com/thecathe/dots/blob/options-reference/options-home.md) lists every switch and what each set leaves it at.

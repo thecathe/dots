@@ -255,7 +255,10 @@ in {
   # dots.epi, the opt-in `epi` CLI: off, nothing of it is there; on, the package the
   # host supplied is installed and EPI_FOREST is set for shells and for the systemd
   # user session; on without a package or a forest, an assertion says so (dots does
-  # not take epi as an input, so there is no default package to fall back on).
+  # not take epi as an input, so there is no default package to fall back on). With
+  # the window's package too, it is installed with a launcher entry per mode, and a
+  # niri rule floats the window and docks it to the side asked for; without it,
+  # neither is there.
   module-sets-epi = let
     stub = pkgs.writeShellScriptBin "epi" "exit 0";
     on = extra: home [dots.homeModules.default {dots.epi.enable = true;} extra];
@@ -263,9 +266,23 @@ in {
       dots.epi.package = stub;
       dots.epi.forest = "/srv/notes";
     };
+    windowStub = pkgs.writeShellScriptBin "epi-window" "exit 0";
+    windowed = side:
+      on {
+        dots.epi = {
+          package = stub;
+          forest = "/srv/notes";
+          window.package = windowStub;
+          window.side = side;
+        };
+      };
+    right = windowed "right";
+    left = windowed "left";
+    rule = c: c.wayland.windowManager.niri.extraConfig;
+    hasRule = c: lib.hasInfix "match app-id=r#\"^epi$\"#" (rule c);
     # home-manager throws before it hands back a configuration that fails an
     # assertion, so the failing cases evaluate the module alone, over stand-ins for
-    # the four options it sets, and read its assertions there.
+    # the options it sets, and read its assertions there.
     stand-ins = {
       options = with lib.types; {
         assertions = lib.mkOption {
@@ -283,6 +300,14 @@ in {
         systemd.user.sessionVariables = lib.mkOption {
           type = attrsOf str;
           default = {};
+        };
+        xdg.desktopEntries = lib.mkOption {
+          type = attrsOf unspecified;
+          default = {};
+        };
+        wayland.windowManager.niri.extraConfig = lib.mkOption {
+          type = lines;
+          default = "";
         };
       };
     };
@@ -307,6 +332,11 @@ in {
       == []);
     assert written "epi" "no assertion names the missing package" (mentions "dots.epi.package" (alone' {dots.epi.forest = "/srv/notes";}));
     assert written "epi" "no assertion names the missing forest" (mentions "dots.epi.forest" (alone' {dots.epi.package = stub;}));
+    assert written "epi" "the window's rule or entries are there without its package" (!(hasRule full) && !(full.xdg.desktopEntries ? epi-scratch) && !(lib.elem windowStub full.home.packages));
+    assert written "epi" "the window's package is not installed" (lib.elem windowStub right.home.packages);
+    assert written "epi" "a mode has no launcher entry, or it does not start the window in kitty with app-id epi" (right.xdg.desktopEntries.epi-scratch.exec or null == "kitty --class epi -e epi-window scratch" && right.xdg.desktopEntries.epi-tree.exec or null == "kitty --class epi -e epi-window tree");
+    assert written "epi" "niri has no rule for the window, or it does not float it" (hasRule right && lib.hasInfix "open-floating true" (rule right));
+    assert written "epi" "the window is not docked to the side asked for" (lib.hasInfix "relative-to=\"top-right\"" (rule right) && lib.hasInfix "relative-to=\"top-left\"" (rule left));
       pkgs.writeText "module-sets-epi" "ok";
 
   # Profiles (modules/nixos/profiles): off by default, on when asked, and a host's
