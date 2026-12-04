@@ -17,9 +17,12 @@
 }: let
   cfg = config.dots.epi;
 
-  # The window's app-id: kitty's --class sets it on Wayland.
+  # The window's app-id: kitty's --class sets it on Wayland. The forest is
+  # passed on the command line, not left to EPI_FOREST: the launcher that starts
+  # the window (DMS) may have been started before the variable was set, and then
+  # never has it (seen on 2026-12-04, after a rebuild without a re-login).
   appId = "epi";
-  launch = mode: "kitty --class ${appId} -e epi-window ${mode}";
+  launch = mode: "kitty --class ${appId} -e epi-window ${mode} --forest ${cfg.forest}";
   entry = mode: what: {
     name = "epi note (${mode})";
     comment = what;

@@ -334,7 +334,7 @@ in {
     assert written "epi" "no assertion names the missing forest" (mentions "dots.epi.forest" (alone' {dots.epi.package = stub;}));
     assert written "epi" "the window's rule or entries are there without its package" (!(hasRule full) && !(full.xdg.desktopEntries ? epi-scratch) && !(lib.elem windowStub full.home.packages));
     assert written "epi" "the window's package is not installed" (lib.elem windowStub right.home.packages);
-    assert written "epi" "a mode has no launcher entry, or it does not start the window in kitty with app-id epi" (right.xdg.desktopEntries.epi-scratch.exec or null == "kitty --class epi -e epi-window scratch" && right.xdg.desktopEntries.epi-tree.exec or null == "kitty --class epi -e epi-window tree");
+    assert written "epi" "a mode has no launcher entry, or it does not start the window in kitty with app-id epi, on the forest" (right.xdg.desktopEntries.epi-scratch.exec or null == "kitty --class epi -e epi-window scratch --forest /srv/notes" && right.xdg.desktopEntries.epi-tree.exec or null == "kitty --class epi -e epi-window tree --forest /srv/notes");
     assert written "epi" "niri has no rule for the window, or it does not float it" (hasRule right && lib.hasInfix "open-floating true" (rule right));
     assert written "epi" "the window is not docked to the side asked for" (lib.hasInfix "relative-to=\"top-right\"" (rule right) && lib.hasInfix "relative-to=\"top-left\"" (rule left));
       pkgs.writeText "module-sets-epi" "ok";
