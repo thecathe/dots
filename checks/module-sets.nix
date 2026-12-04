@@ -280,6 +280,23 @@ in {
     left = windowed "left";
     rule = c: c.wayland.windowManager.niri.extraConfig;
     hasRule = c: lib.hasInfix "match app-id=r#\"^epi$\"#" (rule c);
+    # The keys are in a binds file the niri config includes: its text, or null.
+    keysOf = c: let
+      m = builtins.match ".*include \"([^\"]*epi-binds\\.kdl)\".*" (rule c);
+    in
+      if m == null
+      then null
+      else builtins.readFile (builtins.head m);
+    noKeys = on {
+      dots.epi = {
+        package = stub;
+        forest = "/srv/notes";
+        window.package = windowStub;
+        window.keys.scratch = null;
+        window.keys.tree = null;
+      };
+    };
+    spawns = mode: ''{ spawn "kitty" "--class" "epi" "-e" "epi-window" "${mode}" "--forest" "/srv/notes"; }'';
     # home-manager throws before it hands back a configuration that fails an
     # assertion, so the failing cases evaluate the module alone, over stand-ins for
     # the options it sets, and read its assertions there.
@@ -337,6 +354,9 @@ in {
     assert written "epi" "a mode has no launcher entry, or it does not start the window in kitty with app-id epi, on the forest" (right.xdg.desktopEntries.epi-scratch.exec or null == "kitty --class epi -e epi-window scratch --forest /srv/notes" && right.xdg.desktopEntries.epi-tree.exec or null == "kitty --class epi -e epi-window tree --forest /srv/notes");
     assert written "epi" "niri has no rule for the window, or it does not float it" (hasRule right && lib.hasInfix "open-floating true" (rule right));
     assert written "epi" "the window is not docked to the side asked for" (lib.hasInfix "relative-to=\"top-right\"" (rule right) && lib.hasInfix "relative-to=\"top-left\"" (rule left));
+    assert written "epi" "Mod+N does not open scratch, or Mod+Shift+N tree, on the forest" (keysOf right != null && lib.hasInfix "Mod+N hotkey-overlay-title=\"epi: a note (scratch)\" ${spawns "scratch"}" (keysOf right) && lib.hasInfix "Mod+Shift+N hotkey-overlay-title=\"epi: a note (tree)\" ${spawns "tree"}" (keysOf right));
+    assert written "epi" "with both keys null, niri still includes a binds file" (keysOf noKeys == null && hasRule noKeys);
+    assert written "epi" "the keys are bound without the window's package" (keysOf full == null);
       pkgs.writeText "module-sets-epi" "ok";
 
   # Profiles (modules/nixos/profiles): off by default, on when asked, and a host's
