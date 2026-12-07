@@ -2,7 +2,8 @@
 # orient: tell a session where it is. Run by Claude Code's SessionStart hook, it
 # brings the devlog up to date (by calling dlsync), looks at the repository the
 # session started in, and prints a short preamble: the repository's devlog
-# folder, how finished work is integrated, its dev/workbench branch, the
+# folder, how finished work is integrated, its dev/workbench branch, what the
+# devlog's pinboard holds for this host (and for this repository elsewhere), the
 # repository's own rules (the registry's `notes`, printed as `note:` lines, in
 # place of a CLAUDE.md in the repository), and the effort the AI marker assumes. A hook's stdout is the session's context, so what
 # it prints is what a session knows without being told.
@@ -39,6 +40,7 @@
 registry=${ORIENT_REGISTRY:-${ORIENT_DEFAULT_REGISTRY:-}}
 devlog=${ORIENT_DEVLOG_DIR:-${ORIENT_DEFAULT_DEVLOG_DIR:-}}
 gh_cmd=${ORIENT_GH:-gh}
+host=${ORIENT_HOST:-$(uname -n)}
 workbench=dev/workbench
 remote=origin
 usage='usage: orient [--hook]
@@ -187,12 +189,16 @@ add() { pre+=("$*"); }
 # devlog_section: the devlog line; sets has_folder, which the effort line (last,
 # whenever the repository has a devlog folder) depends on.
 has_folder=0
+pin_section=''
 devlog_section() {
   local folder dir
-  # `devlog = false` in the registry says there is no folder (the devlog repo itself).
+  # `devlog = false` in the registry says there is no folder (the devlog repo itself);
+  # its pinboard items, if any, go under its own name.
+  pin_section=$r_name
   if [[ $(fact '.devlog') == false ]]; then return; fi
   folder=$(fact '.devlog // empty')
   folder=${folder:-$r_name}
+  pin_section=$folder
   dir=$devlog/$folder
   if [[ -n $devlog && -f $dir/index.md ]]; then
     has_folder=1
@@ -297,6 +303,53 @@ workbench_section() {
   [[ -z $fnote ]] || add "  workbench: $fnote"
 }
 
+# --- the pinboard ------------------------------------------------------------
+#
+# The devlog's pinboard/ holds a page per host (pinboard/<host>.md): what to do
+# on arriving at that host, kept as a snapshot by the sessions working elsewhere.
+# An item is a top-level bullet (`- `) under a `## <devlog folder>` heading (or
+# another heading, such as `## hosts`, for what is not one project's). orient
+# only counts and points; the page itself is what a session reads.
+
+# pinboard_count PAGE SECTION: "TOTAL MINE", the page's items and those under
+# `## SECTION` (backticks in the heading ignored; fenced code skipped).
+pinboard_count() {
+  awk -v want="$2" '
+    /^(```|~~~)/ { fence = !fence; next }
+    fence { next }
+    /^## / { s = substr($0, 4); gsub(/`/, "", s); gsub(/^[ \t]+|[ \t]+$/, "", s); next }
+    /^# / { s = ""; next }
+    /^- / { total++; if (s != "" && s == want) mine++ }
+    END { printf "%d %d\n", total, mine }' "$1"
+}
+
+# pinboard_section [SECTION]: this host's page, if it holds anything; and with
+# SECTION (the repository's devlog folder), every other host's page that holds
+# items for it, so the session keeps them current as its work changes them.
+pinboard_section() {
+  local section=${1:-} dir=$devlog/pinboard page h total mine
+  [[ -n $devlog && -d $dir ]] || return 0
+  if [[ -f $dir/$host.md ]]; then
+    read -r total mine <<<"$(pinboard_count "$dir/$host.md" "$section")"
+    if ((total > 0)); then
+      if [[ -n $section ]]; then
+        add "  pinboard: this host ($host) has $total item(s) waiting, $mine under $section; read $dir/$host.md, do them, and take each one off when done"
+      else
+        add "orient: pinboard: this host ($host) has $total item(s) waiting; read $dir/$host.md, do them, and take each one off when done"
+      fi
+    fi
+  fi
+  [[ -n $section ]] || return 0
+  for page in "$dir"/*.md; do
+    [[ -f $page ]] || continue
+    h=$(basename "$page" .md)
+    [[ $h != "$host" && $h != index && $h != README ]] || continue
+    read -r total mine <<<"$(pinboard_count "$page" "$section")"
+    ((mine == 0)) ||
+      add "  pinboard: $h has $mine item(s) under $section ($page); keep them current as work here changes them"
+  done
+}
+
 # --- push-workbench ----------------------------------------------------------
 
 push_workbench() {
@@ -382,8 +435,12 @@ if find_repo; then
   devlog_section
   integration_section
   workbench_section
+  pinboard_section "$pin_section"
   notes_section
   effort_section
+else
+  # Outside a repository, only this host's own page.
+  pinboard_section
 fi
 
 if ((sync_code != 0)); then

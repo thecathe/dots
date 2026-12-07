@@ -389,6 +389,78 @@ check "an unreachable origin: exit 0" test "$code" = 0
 check_out "an unreachable origin: says so, with the last known state" "workbench: could not fetch origin"
 check_out "an unreachable origin: still shows the workbench" "workbench: dev/workbench, level with origin"
 
+# --- the pinboard ------------------------------------------------------------
+
+mkdir -p "$devlog/pinboard"
+cat >"$devlog/pinboard/testhost.md" <<'PAGE'
+# testhost
+
+Text before any heading, and a sentence with - a dash in it.
+
+## forest
+
+- first forest item
+  - a sub-bullet, part of the item above
+- second forest item
+
+## `dots`
+
+- a dots item (the heading's backticks ignored)
+
+```
+- inside a fence: not an item
+```
+
+## hosts
+
+- a host-wide item
+PAGE
+cat >"$devlog/pinboard/otherhost.md" <<'PAGE'
+# otherhost
+
+## forest
+
+- forest, for when otherhost is next used
+PAGE
+printf '# emptyhost\n\n## forest\n\nNothing waits.\n' >"$devlog/pinboard/emptyhost.md"
+git -C "$devlog" add pinboard
+git -C "$devlog" commit -q -m "docs: pinboard"
+git -C "$devlog" push -q origin main
+
+work thecathe forest
+ORIENT_HOST=testhost run --hook
+check_out "pinboard: this host's items, and those under the repository's folder" "  pinboard: this host (testhost) has 4 item(s) waiting, 2 under forest; read $devlog/pinboard/testhost.md"
+check_out "pinboard: another host's items for this repository" "  pinboard: otherhost has 1 item(s) under forest ($devlog/pinboard/otherhost.md); keep them current"
+check_no_out "pinboard: a host with none for this repository is not named" "emptyhost"
+check "pinboard: the effort line stays last" contains "$(tail -n 1 <<<"$out")" "AI-marker effort"
+
+work thecathe hosts
+ORIENT_HOST=testhost run --hook
+check_out "pinboard: the registry's devlog folder names the section" "has 4 item(s) waiting, 1 under dots;"
+check_no_out "pinboard: other hosts with nothing under dots are not named" "otherhost"
+
+work thecathe forest
+ORIENT_HOST=emptyhost run --hook
+check_no_out "pinboard: a page with no items says nothing for this host" "this host"
+check_out "pinboard: every other host with items for this repository" "  pinboard: testhost has 2 item(s) under forest"
+check_out "pinboard: ... both of them" "  pinboard: otherhost has 1 item(s) under forest"
+
+ORIENT_HOST=nohost run --hook
+check_no_out "pinboard: a host with no page: no line for it" "this host"
+
+cwd=$root/plain
+ORIENT_HOST=testhost run --hook
+check "pinboard outside a repository: exit 0" test "$code" = 0
+check "pinboard outside a repository: only this host's page" test "$out" = "orient: pinboard: this host (testhost) has 4 item(s) waiting; read $devlog/pinboard/testhost.md, do them, and take each one off when done"
+ORIENT_HOST=otherhost run --hook
+check_out "pinboard outside a repository: any host's own page" "this host (otherhost) has 1 item(s) waiting"
+ORIENT_HOST=nohost run --hook
+check "pinboard outside a repository, no page: says nothing" test -z "$out"
+
+git -C "$devlog" rm -q -r pinboard
+git -C "$devlog" commit -q -m "docs: pinboard cleared"
+git -C "$devlog" push -q origin main
+
 # --- a failing sync ----------------------------------------------------------
 
 work thecathe forest
