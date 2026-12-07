@@ -14,7 +14,8 @@ repository, followed like the rules in this file.
 ## Start of a session
 A SessionStart hook runs `orient`, which brings the devlog up to date and prints an `orient:` block
 for the repository you are in: its devlog folder, how finished work is integrated, its
-`dev/workbench`, its own rules (`note:` lines), and the effort the AI marker assumes. Take it as the
+`dev/workbench`, what the host pinboard (below) holds, its own rules (`note:` lines), and the
+effort the AI marker assumes. Take it as the
 project's facts and rules. They are kept in `registry.toml` in the devlog
 (`~/Documents/git/thecathe/devlog`), not in the project.
 - If a line says the devlog is not in step, say so in your first reply.
@@ -23,6 +24,23 @@ project's facts and rules. They are kept in `registry.toml` in the devlog
 - With no `orient:` block (no hook on this host, or not a repository with an `origin`), use the
   defaults in this file: the devlog folder is the repository's name, and finished work is merged
   into `main` locally.
+
+## The host pinboard
+The author works on several hosts (`nixos`, `nixos-laptop`, `worklaptop`). What must be done on
+arriving at a host, because work elsewhere left it behind, goes on that host's page of the devlog's
+pinboard: `pinboard/<host>.md` (from `uname -n`), not in a project's entry. `orient` prints a
+`pinboard:` line when this host's page holds items, and when another host's page holds items for
+this repository.
+- An item is a top-level bullet under a `## <devlog folder>` heading (`## hosts` for what is no
+  one project's): what to do, in order where order matters, with the commits or pages it needs.
+  Steps of one task stay in one item, as sub-bullets.
+- The page is a snapshot, not a log. Keep it current as work goes on: when a session's work changes
+  what another host will need (a new step, a step no longer needed, a commit that moves), edit
+  that host's items in the same devlog commit as the work's own write-up.
+- On arriving at a host whose page has items, do them (or ask, for anything that needs the
+  author's word, as usual) and take each one off the page when done; git keeps the history.
+- Starting a page for a host that has none needs no asking; link it from the devlog's root
+  `index.md` ("Pinboard"), as `bin/devlog check` requires.
 
 ## Missing packages
 If a command a task needs depends on a package that is not installed, do not assume it should be
