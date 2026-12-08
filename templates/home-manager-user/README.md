@@ -36,3 +36,8 @@ or move it to your own repo.
 5. Re-run the same `switch` command any time you want to apply changes. This
    never touches the system-level (`sudo nixos-rebuild`) configuration, and
    the person who manages that config never needs to touch your repo either.
+
+## Formatting
+
+`nix fmt` formats the `.nix` files with alejandra, from the nixpkgs this flake pins. The flake declares it as
+`formatter`: nothing to install.

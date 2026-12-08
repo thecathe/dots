@@ -37,6 +37,11 @@ Some things home-manager can't do outside NixOS, and they need doing by hand on 
   can't ship setuid helpers.
 - Root's kitty terminfo entry (below): `sudo apt install kitty-terminfo` on Debian or Ubuntu.
 
+## Formatting
+
+`nix fmt` formats the `.nix` files with dots' formatter (alejandra, at the version dots pins), so they match dots
+and every other machine built on it. The flake declares it as `formatter`: nothing to install.
+
 ## Logging in over ssh from kitty
 
 For your own login nothing needs setting up, and no root or apt either: `home.nix` imports

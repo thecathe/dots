@@ -34,6 +34,11 @@ use the `host-home` template instead.
 `flake.lock` pins dots, and through it every other input. Update it deliberately with
 `nix flake update dots`.
 
+## Formatting
+
+`nix fmt` formats the `.nix` files with dots' formatter (alejandra, at the version dots pins), so they match dots
+and every other machine built on it. The flake declares it as `formatter`: nothing to install.
+
 ## Logging in over ssh from kitty
 
 Nothing to set up. Without kitty's terminfo entry, `ssh NEW_HOST` from kitty finds no definition for
