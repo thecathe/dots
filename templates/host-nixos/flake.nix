@@ -12,6 +12,10 @@
   };
 
   outputs = {dots, ...}: {
+    # `nix fmt` formats the .nix files with dots' formatter (alejandra), at the
+    # version dots pins.
+    formatter.x86_64-linux = dots.formatter.x86_64-linux;
+
     # Apply with: sudo nixos-rebuild switch --flake .#NEW_HOST
     nixosConfigurations.NEW_HOST = dots.lib.mkNixos {
       user = "NEW_USER";

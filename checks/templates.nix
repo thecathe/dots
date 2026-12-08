@@ -1,6 +1,7 @@
 # Evaluation-only checks that the host templates still produce a working
 # machine, so a change to dots' constructors or modules can't silently break
-# them. Only derivation paths are computed; nothing is built.
+# them, and that the Nix-configuration templates declare a formatter. Only
+# derivation paths are computed; nothing is built.
 {inputs}: let
   system = "x86_64-linux";
   pkgs = inputs.nixpkgs.legacyPackages.${system};
@@ -44,7 +45,30 @@
   # The template's own flake.nix, called with this dots.
   hostHome = (import ../templates/host-home/flake.nix).outputs {dots = inputs.self;};
   hostHomeConfig = hostHome.homeConfigurations."NEW_USER@NEW_HOST";
+
+  # The other two Nix-configuration templates' flake.nix, called the same way:
+  # host-nixos with this dots, home-manager-user with dots' own nixpkgs and
+  # home-manager (it is independent of dots and takes only those two).
+  hostNixosFlake = (import ../templates/host-nixos/flake.nix).outputs {dots = inputs.self;};
+  homeManagerUserFlake =
+    (import ../templates/home-manager-user/flake.nix).outputs
+    {inherit (inputs) nixpkgs home-manager;};
+
+  # `nix fmt` does nothing in a flake that declares no `formatter`, and a
+  # project made from a template would then be formatted by whatever the
+  # editor has, if anything. Each Nix-configuration template declares one, and
+  # it is alejandra (the store path of the formatter names it).
+  withFormatter = name: outputs:
+    lib.throwIfNot
+    (lib.hasInfix "-alejandra-" (toString outputs.formatter.${system}))
+    "${name}: it declares no alejandra `formatter`, so `nix fmt` does nothing in a project made from it";
 in {
+  template-formatters =
+    withFormatter "template-host-nixos" hostNixosFlake
+    (withFormatter "template-host-home" hostHome
+      (withFormatter "template-home-manager-user" homeManagerUserFlake
+        (pkgs.writeText "template-formatters-declared" "")));
+
   template-host-nixos =
     withSystemKittyTerminfo "template-host-nixos" hostNixos.config.environment.systemPackages
     (withKittyTerminfo "template-host-nixos" hostNixos.config.home-manager.users.NEW_USER.home.file

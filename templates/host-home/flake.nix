@@ -12,6 +12,10 @@
   };
 
   outputs = {dots, ...}: {
+    # `nix fmt` formats the .nix files with dots' formatter (alejandra), at the
+    # version dots pins.
+    formatter.x86_64-linux = dots.formatter.x86_64-linux;
+
     # Apply with: home-manager switch --flake .#NEW_USER@NEW_HOST
     # (the first time: nix run home-manager/master -- switch --flake .#NEW_USER@NEW_HOST)
     homeConfigurations."NEW_USER@NEW_HOST" = dots.lib.mkHome {

@@ -16,6 +16,9 @@
   }: let
     system = "x86_64-linux";
   in {
+    # `nix fmt` formats the .nix files with alejandra.
+    formatter.${system} = nixpkgs.legacyPackages.${system}.alejandra;
+
     # Rename this key to "<your-username>@<hostname>" and apply with:
     #   nix run home-manager/master -- switch --flake .#<your-username>@<hostname>
     homeConfigurations."NEW_USER@NEW_HOST" = home-manager.lib.homeManagerConfiguration {
