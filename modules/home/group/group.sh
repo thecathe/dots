@@ -44,7 +44,10 @@
 #                                        and where it is still named by its old place; says so
 #                                        when DEST is in no group (a plain move); the files in
 #                                        `dots.group.rewrite` (workspaces, their manifest, nvim
-#                                        sessions) are rewritten to the new place, one commit
+#                                        sessions) are rewritten to the new place, one commit;
+#                                        its Claude Code folders (memory and sessions) are
+#                                        renamed, refused while a session is open there
+#                                        (--no-claude, --merge-claude, --sessions-closed)
 #   group rename [DIR] NAME              its GitHub repository renamed (same owner), and the
 #                                        origin, the group's .gitmodules and the store following
 #
@@ -58,8 +61,9 @@
 #                                        another host's layout, members moved by hand, Claude
 #                                        Code's folders, the `mentions` files, the registry
 #   group doctor --fix [-n]              mends what it can, then reports what is left: the places
-#                                        in the `rewrite` directories, for repositories moved by
-#                                        hand (-n: only says what it would do, and reports nothing)
+#                                        in the `rewrite` directories and the Claude Code folders,
+#                                        for repositories moved by hand (-n: only says what it
+#                                        would do, and reports nothing)
 #
 # The store (GROUP_STORE, `dots.group.store`) is a directory, in practice a
 # private repository (the hosts flake, whose Nix never reads the file), that
@@ -141,6 +145,14 @@ publish_prefix=${GROUP_PUBLISH_PREFIX-${GROUP_DEFAULT_PUBLISH_PREFIX:-}}
 # `move` and `doctor --fix` (`dots.group.rewrite`, one per line; see "rewriting
 # what is keyed by place"). GROUP_REWRITE= in the environment switches it off.
 rewrite_places=${GROUP_REWRITE-${GROUP_DEFAULT_REWRITE:-}}
+# Claude Code's directory: `projects/<path, every character but a letter or a
+# digit as ->/` holds a project's memory and sessions, `sessions/<pid>.json` is
+# the registry of the sessions running. `move` and `doctor --fix` carry a
+# project's folder along (see "Claude Code's project folders"); --no-claude
+# leaves the folders, --merge-claude merges into one that exists, and
+# --sessions-closed does not look for open sessions.
+claude_dir=${GROUP_CLAUDE_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}}
+claude_off=false claude_merge=false claude_closed=false
 [ -n "$host" ] || host=$(uname -n)
 
 usage() {
@@ -158,13 +170,17 @@ usage: group [-C DIR] [status] [-r] [-a] [--json] the group's members, with -r t
        group [-C DIR] drop [-n] NAME...        deselect and delete the checkout (all of it pushed)
        group new [-n] [--adopt] DIR            a group: empty, or (--adopt) of the clones already in DIR
        group publish [-n] [--public] [--owner O] [--name N] [DIR]  its GitHub repository, pushed
-       group move [-n] SRC DEST                move a repository in, out of or between groups
+       group move [-n] [--no-claude] [--merge-claude] [--sessions-closed] [--color=WHEN] SRC DEST
+                                               move a repository in, out of or between groups; the files
+                                               keyed by its place and its Claude Code folder follow
        group [-C DIR] rename [-n] [DIR] NAME   rename its GitHub repository; origin, .gitmodules, store follow
        group [-C DIR] push|pull|fetch [-n]     the whole group, its references and what holds them
        group doctor [--json] [--only KIND,...] [--color=WHEN]  what no longer matches where repositories
                                                are (read-only); WHEN is auto (a terminal, no NO_COLOR), always, never
-       group doctor --fix [-n]                 mend the places in the dots.group.rewrite directories for
-                                               repositories moved by hand, then report what is left
+       group doctor --fix [-n] [--no-claude] [--merge-claude] [--sessions-closed]
+                                               mend what repositories moved by hand left behind: the places in
+                                               the dots.group.rewrite directories, and their Claude Code
+                                               folders; then report what is left
 NAME is a member's path, or its name in .gitmodules; `papers/survey-beam` goes through the member `papers`.
 The store is GROUP_STORE (dots.group.store), this host's file in it GROUP_STORE_FILE ({host}: the host,
 default hosts/{host}.conf); this host is GROUP_HOST, else its hostname.
@@ -1118,11 +1134,23 @@ unabsorb() {
 # old ones in `old_wts`.
 moved_wts=()
 old_wts=()
+# wt_list SRC: the linked worktrees of the clone at SRC, one per line.
+wt_list() { git -C "$1" worktree list --porcelain 2>/dev/null | awk '/^worktree / { print substr($0, 10) }' | tail -n +2; }
+# wt_dest SRC DEST WT: where WT, a linked worktree of the clone at SRC, goes when
+# the clone moves to DEST (nothing, when it stays): the worktrees beside SRC,
+# their names starting with its, follow it to beside DEST.
+wt_dest() {
+  local sdir ddir
+  sdir=$(dirname "$1") ddir=$(dirname "$2")
+  if [ "$(dirname "$3")" = "$sdir" ] && [[ $(basename "$3") == "$(basename "$1")"* ]] && [ "$sdir" != "$ddir" ]; then
+    printf '%s/%s\n' "$ddir" "$(basename "$3")"
+  fi
+}
 move_clone() {
-  local src=$1 dest=$2 wt new sdir ddir base repair=() wts=()
+  local src=$1 dest=$2 wt new ddir repair=() wts=()
   moved_wts=() old_wts=()
-  sdir=$(dirname "$src") ddir=$(dirname "$dest") base=$(basename "$src")
-  mapfile -t wts < <(git -C "$src" worktree list --porcelain 2>/dev/null | awk '/^worktree / { print substr($0, 10) }' | tail -n +2)
+  ddir=$(dirname "$dest")
+  mapfile -t wts < <(wt_list "$src")
   [ "$dry" = true ] || mkdir -p -- "$ddir" || return 1
   # Empty folders left at DEST (see in_way) go, so that it can take the clone.
   if [ -d "$dest" ] && [ -n "$(ls -A "$dest")" ]; then
@@ -1131,8 +1159,8 @@ move_clone() {
   act "move $(tilde "$src") to $(tilde "$dest")" mv -T -- "$src" "$dest" || return 1
   for wt in "${wts[@]}"; do
     [ -n "$wt" ] || continue
-    if [ "$(dirname "$wt")" = "$sdir" ] && [[ $(basename "$wt") == "$base"* ]] && [ "$sdir" != "$ddir" ]; then
-      new=$ddir/$(basename "$wt")
+    new=$(wt_dest "$src" "$dest" "$wt")
+    if [ -n "$new" ]; then
       if [ -e "$new" ]; then
         echo "$(tilde "$new") is in the way: its worktree stays at $(tilde "$wt")"
         repair+=("$wt")
@@ -2240,6 +2268,398 @@ rewrite_move() {
   return $status
 }
 
+# --- Claude Code's project folders -------------------------------------------
+#
+# A session writes to `projects/<its directory, every character but a letter or
+# a digit as ->/` (a project's memory, and a transcript per session), so a
+# repository that moves leaves its folder behind, and a session started at the
+# new place sees none of it. `move` carries the folders along, and `doctor
+# --fix` does the same for a repository moved by hand.
+#  - Which folders: the one named for the place (what Claude Code looks in for
+#    a session started there), and the ones whose sessions began below it,
+#    which the recorded directory of the newest session tells (the name is
+#    lossy: `a/b-c` and `a/b/c` are one name, `epi` a start of `epi-forest`). A
+#    moved group takes the folders of everything under it; a worktree that
+#    moves with the clone has a place of its own.
+#  - Rename when the new folder is absent. When it exists: merge only with
+#    --merge-claude (sessions and notes move across; the same name with the
+#    same bytes is dropped, with other bytes refuses all of it; MEMORY.md gains
+#    the lines whose link the new index lacks; both memory folders are copied
+#    to ~/.cache/group/claude-backup/ first), else the folder is left, said.
+#  - No session open: renamed under a running session, the folder is written to
+#    again under its old name and the transcript splits. A session is open by
+#    the registry (sessions/<pid>.json: that pid is alive with that start time)
+#    or by a running `claude` process whose directory is there. `move` refuses
+#    before it changes anything; `doctor --fix` leaves that folder, said.
+#    --sessions-closed does not look; --no-claude leaves the folders.
+# What it says is blocks like `doctor`'s, behind the same --color switch.
+
+# The look of what is said: `ui_on` is true on a terminal unless NO_COLOR is set
+# (--color=always|never overrides, see ui_init).
+ui_on=false
+ui_init() { # ui_init auto|always|never
+  case $1 in
+    always) ui_on=true ;;
+    never) ui_on=false ;;
+    *) if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then ui_on=true; else ui_on=false; fi ;;
+  esac
+}
+sty() { # sty CODE TEXT: TEXT in that style when there is colour
+  if [ "$ui_on" = true ]; then printf '\e[%sm%s\e[0m' "$1" "$2"; else printf '%s' "$2"; fi
+}
+# paint TEXT: TEXT, with the paths in it (words starting with ~/ or /) coloured.
+paint() {
+  if [ "$ui_on" = true ]; then
+    sed -E $'s#(^|[ (])(~?/[^ ,;()]*[^ ,;().:])#\\1\e[36m\\2\e[0m#g' <<<"$1"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+blk_head() { # blk_head KIND PLACE: a blank line, then the kind and the place
+  echo
+  printf '%s  %s\n' "$(sty '1;34' "$1")" "$(sty 1 "$(tilde "$2")")"
+}
+blk_line() { printf '  %s\n' "$(paint "$1")"; }                     # a clause under it
+blk_do() { printf '  %s %s\n' "$(sty 32 '→')" "$(paint "$1")"; }       # what was done, or would be
+blk_no() { printf '  %s %s\n' "$(sty '1;31' '✗')" "$(paint "$1")"; } # what was left, and why
+
+claude_name() { printf '%s\n' "${1//[^A-Za-z0-9]/-}"; }
+# claude_cwd FOLDER: the directory the newest session of a project folder began
+# in, as it recorded (nothing: no session, or none that says).
+claude_cwd() {
+  local s cwd
+  # shellcheck disable=SC2012
+  s=$(ls -t "$1"/*.jsonl 2>/dev/null | head -n 1)
+  [ -n "$s" ] || return 0
+  cwd=$(grep -o -m 1 '"cwd":"[^"]*"' "$s" | head -n 1 | sed -E 's/^"cwd":"(.*)"$/\1/')
+  case $cwd in *\\*) return 0 ;; esac # an escaped one: not a path to compare
+  printf '%s\n' "$cwd"
+}
+# claude_rest FOLDER PLACE: when FOLDER is the project folder of PLACE or of a
+# directory below it, succeed, and print what follows PLACE (nothing for PLACE).
+# Never by taking a name apart (it is lossy: `a/b-c` and `a/b/c` are one name,
+# `epi` the start of `epi-forest`), only by naming places forward:
+#  - sessions began where the name says (the name is that of the directory they
+#    recorded): the folder is that directory's, and is PLACE's when the
+#    directory is PLACE or below it;
+#  - otherwise the folder was renamed after its sessions began (a move by hand
+#    or by `group`, which keep the old directory in the transcripts): it is
+#    PLACE's when its name is PLACE's, or PLACE's with a tail of the recorded
+#    directory after it (`lib` of `.../alpha/lib` once alpha is elsewhere).
+claude_rest() {
+  local f=$1 place=$2 n cwd rest="" t
+  n=${f##*/}
+  cwd=$(claude_cwd "$f")
+  if [ -n "$cwd" ] && [ "$(claude_name "$cwd")" = "$n" ]; then
+    case $cwd in
+      "$place") ;;
+      "$place"/*) printf '%s\n' "${cwd#"$place"}" ;;
+      *) return 1 ;;
+    esac
+    return 0
+  fi
+  [ "$n" != "$(claude_name "$place")" ] || return 0
+  t=$cwd
+  while [ -n "$t" ] && [ "$t" != / ]; do
+    rest=/${t##*/}$rest
+    t=${t%/*}
+    if [ "$n" = "$(claude_name "$place$rest")" ]; then
+      printf '%s\n' "$rest"
+      return 0
+    fi
+  done
+  return 1
+}
+# claude_plan OLD NEW: for each project folder of OLD or of a directory below
+# it, a line "FOLDER<TAB>FOLDER AT NEW<TAB>ITS DIRECTORY<TAB>THAT DIRECTORY AT
+# NEW"; nothing for a folder already named for where it would go.
+claude_plan() {
+  local old=$1 new=$2 f rest to
+  [ -d "$claude_dir/projects" ] || return 0
+  for f in "$claude_dir/projects"/*/; do
+    f=${f%/}
+    [ -d "$f" ] || continue
+    rest=$(claude_rest "$f" "$old") || continue
+    to=$claude_dir/projects/$(claude_name "$new$rest")
+    [ "$f" != "$to" ] || continue
+    printf '%s\t%s\t%s\t%s\n' "$f" "$to" "$old$rest" "$new$rest"
+  done
+}
+
+# The sessions running now (claude_live, once): "PID<US>NAME<US>DIRECTORY" each,
+# and `live_trouble` when the registry could not be understood.
+live_sessions=()
+live_trouble=""
+live_done=false
+# claude_start PID: the start time of that process (field 22 of its stat), when it runs.
+claude_start() {
+  local s f
+  [ -r "/proc/$1/stat" ] || return 1
+  s=$(<"/proc/$1/stat") || return 1
+  s=${s##*) } # after the command name, which may hold spaces and parentheses
+  read -r -a f <<<"$s"
+  printf '%s\n' "${f[19]:-}"
+}
+claude_live() {
+  [ "$live_done" = false ] || return 0
+  live_done=true
+  local f rec pid start cwd name st p seen=" " pids=()
+  # The registry Claude Code keeps (a file per session). A file whose pid is not
+  # running with that start time is left over from a session that ended.
+  if [ -d "$claude_dir/sessions" ]; then
+    for f in "$claude_dir/sessions"/*.json; do
+      [ -e "$f" ] || continue
+      rec=$(jq -r 'select((.pid | type) == "number" and (.cwd | type) == "string" and .procStart != null) | [(.pid | tostring), (.procStart | tostring), .cwd, (.name // "")] | join("\u001f")' "$f" 2>/dev/null)
+      if [ -z "$rec" ]; then
+        live_trouble="$(tilde "$f") does not have the form this expects (pid, procStart and cwd)"
+        continue
+      fi
+      IFS=$'\x1f' read -r pid start cwd name <<<"$rec"
+      st=$(claude_start "$pid") || continue
+      [ "$st" = "$start" ] || continue
+      live_sessions+=("$pid"$'\x1f'"$name"$'\x1f'"$cwd")
+      seen+="$pid "
+    done
+  fi
+  # The second signal, which needs no format: a process that is `claude` (or the
+  # wrapper Nix makes of it), wherever its directory is now.
+  mapfile -t pids < <(
+    {
+      grep -lxE -e 'claude' -e '[.]claude-wrapped' /proc/[0-9]*/comm
+      find /proc -mindepth 2 -maxdepth 2 -name exe \( -lname '*/claude' -o -lname '*/.claude-wrapped' \)
+    } 2>/dev/null | sed -nE 's#^/proc/([0-9]+)/.*#\1#p' | sort -un
+  )
+  for p in "${pids[@]}"; do
+    case $seen in *" $p "*) continue ;; esac
+    cwd=$(readlink "/proc/$p/cwd" 2>/dev/null) || continue
+    live_sessions+=("$p"$'\x1f'$'\x1f'"${cwd% (deleted)}")
+  done
+}
+# claude_sessions_at PLACE...: the sessions whose directory is one of those places or below.
+claude_sessions_at() {
+  local s cwd p
+  claude_live
+  for s in "${live_sessions[@]}"; do
+    cwd=${s##*$'\x1f'}
+    for p in "$@"; do
+      case $cwd in "$p" | "$p"/*)
+        printf '%s\n' "$s"
+        break
+        ;;
+      esac
+    done
+  done
+}
+# claude_open_check move|fix HAVE PLACE...: succeed when no session is open at
+# those places or below. Otherwise say which, and what to do, and fail (1); a
+# registry that cannot be understood fails (2) when HAVE (there are folders to
+# carry), unless --sessions-closed.
+claude_open_check() {
+  local ctx=$1 have=$2 s pid name cwd found=()
+  shift 2
+  [ "$claude_closed" = false ] || return 0
+  claude_live
+  mapfile -t found < <(claude_sessions_at "$@")
+  if [ ${#found[@]} -gt 0 ]; then
+    blk_head claude "$1"
+    blk_line "a Claude Code session is open here: it writes to the folder named for where it began, so renaming the folder under it would split its transcript"
+    for s in "${found[@]}"; do
+      IFS=$'\x1f' read -r pid name cwd <<<"$s"
+      if [ -n "$name" ]; then blk_line "pid $pid \"$name\", in $(tilde "$cwd")"; else blk_line "pid $pid (a claude process, no registry file), in $(tilde "$cwd")"; fi
+    done
+    blk_do "close it and run again"
+    [ "$ctx" != move ] || blk_do "--no-claude moves the repository without its Claude folder (group doctor --fix does the folder later)"
+    blk_do "--sessions-closed, when you know the session is not writing there"
+    return 1
+  fi
+  if [ -n "$live_trouble" ] && [ "$have" = true ]; then
+    blk_head claude "$claude_dir/sessions"
+    blk_line "the registry of open sessions cannot be read: $live_trouble"
+    blk_do "--sessions-closed, once you have looked that no session is open at $(tilde "$1")"
+    return 2
+  fi
+  return 0
+}
+
+# claude_clashes FROM TO: the files of FROM that TO has too with other bytes, or
+# that cannot go where they would (a file where a folder is needed), one per
+# line. memory/MEMORY.md is not one: it is merged by its lines.
+claude_clashes() {
+  local f a
+  while IFS= read -r -d '' f; do
+    f=${f#./}
+    [ "$f" != memory/MEMORY.md ] || continue
+    if [ -e "$2/$f" ]; then
+      [ -f "$2/$f" ] && cmp -s -- "$1/$f" "$2/$f" || printf '%s\n' "$f"
+      continue
+    fi
+    a=$(dirname -- "$f")
+    while [ "$a" != . ]; do
+      if [ -e "$2/$a" ] && [ ! -d "$2/$a" ]; then
+        printf '%s\n' "$f"
+        break
+      fi
+      a=$(dirname -- "$a")
+    done
+  done < <(cd "$1" && find . -type f -print0 | LC_ALL=C sort -z)
+}
+# claude_index_add FROM TO: the lines of the memory index FROM that the index TO
+# lacks (a line whose link target TO links already stays as TO has it; a line
+# with no link is added when TO has not got it) are appended to TO, unless -n.
+# Prints how many.
+claude_index_add() {
+  local line key add=()
+  declare -A seen=()
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ -n "${line//[[:space:]]/}" ] || continue
+    key=$(grep -oE '\]\([^)]+\)' <<<"$line" | head -n 1)
+    if [ -n "$key" ]; then
+      if grep -qF -- "$key" "$2"; then continue; fi
+    else
+      key=$line
+      if grep -qxF -- "$key" "$2"; then continue; fi
+    fi
+    [ -z "${seen[$key]:-}" ] || continue
+    seen[$key]=1
+    add+=("$line")
+  done <"$1"
+  if [ ${#add[@]} -gt 0 ] && [ "$dry" = false ]; then
+    [ -z "$(tail -c 1 "$2")" ] || echo >>"$2"
+    printf '%s\n' "${add[@]}" >>"$2"
+  fi
+  echo ${#add[@]}
+}
+# claude_carry FROM TO CWD NEWCWD: the project folder FROM (kept for the
+# directory CWD, now NEWCWD) becomes TO: renamed when TO is absent, merged into
+# it when it exists and --merge-claude says so. A block of its own. Fails when
+# the folder was left as it is (the reason is said).
+claude_carry() {
+  local from=$1 to=$2 cwd=$3 ncwd=$4 clash f b s
+  local sess=0 other=0 notes=0 same=0 idx=0 ok=true
+  blk_head claude "$from"
+  if [ "$cwd" = "$ncwd" ]; then blk_line "kept for $(tilde "$cwd")"; else blk_line "kept for $(tilde "$cwd"), which is now at $(tilde "$ncwd")"; fi
+  if [ -n "$(find "$from" -type f -mmin -2 -print -quit 2>/dev/null)" ]; then
+    blk_line "note: written to in the last two minutes: a session may still be open"
+  fi
+  if [ ! -e "$to" ]; then
+    if [ "$dry" = true ]; then
+      blk_do "would rename it to $(tilde "$to")"
+    elif mv -T -- "$from" "$to"; then
+      blk_do "renamed to $(tilde "$to")"
+    else
+      blk_no "could not rename it to $(tilde "$to"): left as it is"
+      return 1
+    fi
+    return 0
+  fi
+  if [ ! -d "$to" ]; then
+    blk_no "$(tilde "$to") exists and is not a folder: left as it is"
+    return 1
+  fi
+  if [ "$claude_merge" = false ]; then
+    blk_no "left as it is: $(tilde "$to") exists already; --merge-claude merges it into that folder"
+    return 1
+  fi
+  clash=$(claude_clashes "$from" "$to")
+  if [ -n "$clash" ]; then
+    blk_no "not merged into $(tilde "$to"): these are in both with different content, and nothing was changed:"
+    while IFS= read -r f; do printf '      %s\n' "$f"; done <<<"$clash"
+    return 1
+  fi
+  # Both memory folders are copied first: the notes are the one thing here that
+  # is written rather than moved.
+  if [ -d "$from/memory" ] || [ -d "$to/memory" ]; then
+    b=${XDG_CACHE_HOME:-$HOME/.cache}/group/claude-backup
+    if [ "$dry" = true ]; then
+      blk_do "would copy both memory folders to $(tilde "$b")/ first"
+    else
+      if ! { mkdir -p -- "$b" && b=$(mktemp -d "$b/$(date +%Y-%m-%dT%H%M%S).XXXX") &&
+        mkdir -p -- "$b/from" "$b/into" &&
+        { [ ! -d "$from/memory" ] || cp -a -- "$from/memory" "$b/from/memory"; } &&
+        { [ ! -d "$to/memory" ] || cp -a -- "$to/memory" "$b/into/memory"; }; }; then
+        blk_no "could not copy the memory folders first: left as it is"
+        return 1
+      fi
+      blk_do "copied both memory folders to $(tilde "$b") first"
+    fi
+  fi
+  while IFS= read -r -d '' f; do
+    f=${f#./}
+    [ "$f" != memory/MEMORY.md ] || continue
+    if [ -e "$to/$f" ]; then # the same bytes: claude_clashes said so
+      same=$((same + 1))
+      [ "$dry" = true ] || rm -f -- "$from/$f"
+      continue
+    fi
+    case $f in
+      memory/*) notes=$((notes + 1)) ;;
+      */*) other=$((other + 1)) ;;
+      *.jsonl) sess=$((sess + 1)) ;;
+      *) other=$((other + 1)) ;;
+    esac
+    if [ "$dry" = false ]; then
+      { mkdir -p -- "$to/$(dirname -- "$f")" && mv -- "$from/$f" "$to/$f"; } || ok=false
+    fi
+  done < <(cd "$from" && find . -type f -print0 | LC_ALL=C sort -z)
+  if [ -f "$from/memory/MEMORY.md" ]; then
+    if [ -f "$to/memory/MEMORY.md" ]; then
+      idx=$(claude_index_add "$from/memory/MEMORY.md" "$to/memory/MEMORY.md")
+      [ "$dry" = true ] || rm -f -- "$from/memory/MEMORY.md"
+    else
+      notes=$((notes + 1))
+      if [ "$dry" = false ]; then { mkdir -p -- "$to/memory" && mv -- "$from/memory/MEMORY.md" "$to/memory/MEMORY.md"; } || ok=false; fi
+    fi
+  fi
+  s="$sess session(s)"
+  [ "$other" -eq 0 ] || s+=", $other other file(s)"
+  s+=", $notes memory note(s) and $idx index line(s)"
+  if [ "$dry" = true ]; then
+    blk_do "would merge it into $(tilde "$to"): $s move across, $same identical file(s) dropped"
+    return 0
+  fi
+  [ "$ok" = false ] || find "$from" -depth -type d -empty -delete 2>/dev/null
+  if [ "$ok" = false ] || [ -e "$from" ]; then
+    blk_no "merged into $(tilde "$to") only in part: some of it is left in $(tilde "$from") (nothing was lost)"
+    return 1
+  fi
+  blk_do "merged into $(tilde "$to"): $s moved across, $same identical file(s) dropped"
+}
+# claude_precheck SRC DEST: before `move` changes anything, refuse (1) while a
+# Claude Code session is open in what it would move: the clone, and the
+# worktrees that go with it (and, for a merge, where they are going).
+claude_precheck() {
+  local src=$1 dest=$2 wt new i have=false rc=0 olds=("$1") news=("$2") places=()
+  [ "$claude_off" = false ] || return 0
+  while IFS= read -r wt; do
+    [ -n "$wt" ] || continue
+    new=$(wt_dest "$src" "$dest" "$wt")
+    { [ -n "$new" ] && [ ! -e "$new" ]; } || continue
+    olds+=("$wt") news+=("$new")
+  done < <(wt_list "$src")
+  for i in "${!olds[@]}"; do
+    [ -z "$(claude_plan "${olds[i]}" "${news[i]}")" ] || have=true
+  done
+  places=("${olds[@]}")
+  [ "$claude_merge" = false ] || places+=("${news[@]}")
+  claude_open_check move "$have" "${places[@]}" || rc=$?
+  [ "$rc" -eq 0 ] || echo "group: not moved: nothing was changed" >&2
+  [ "$rc" -eq 0 ]
+}
+# claude_after_move SRC DEST: after `move`, the folders of the clone, and of the
+# worktrees that moved with it, follow. Fails when one was left as it is.
+claude_after_move() {
+  local olds=("$1") news=("$2") i f t c n status=0
+  [ "$claude_off" = false ] || return 0
+  olds+=("${old_wts[@]}") news+=("${moved_wts[@]}")
+  for i in "${!olds[@]}"; do
+    while IFS=$'\t' read -r f t c n; do
+      [ -n "$f" ] || continue
+      claude_carry "$f" "$t" "$c" "$n" || status=1
+    done < <(claude_plan "${olds[i]}" "${news[i]}")
+  done
+  return "$status"
+}
+
 # no_group_note DEST: a repository was moved to DEST, which lies in no group, so
 # it was a plain `mv`: no group records it, and `repos` lists only what sits at
 # OWNER/NAME under its root (or what a group holds, or `extra`), so `repos push`
@@ -2259,10 +2679,14 @@ no_group_note() {
 }
 
 move_cmd() {
-  local src="" dest="" r okind="" ogd="" oname="" opath="" ng url name kind branch
+  local src="" dest="" r okind="" ogd="" oname="" opath="" ng url name kind branch colour=auto
   while [ $# -gt 0 ]; do
     case $1 in
       -n | --dry-run) dry=true ;;
+      --no-claude) claude_off=true ;;
+      --merge-claude) claude_merge=true ;;
+      --sessions-closed) claude_closed=true ;;
+      --color=auto | --color=always | --color=never) colour=${1#--color=} ;;
       -*) usage ;;
       *)
         if [ -z "$src" ]; then src=$1; elif [ -z "$dest" ]; then dest=$1; else usage; fi
@@ -2271,6 +2695,7 @@ move_cmd() {
     shift
   done
   [ -n "$dest" ] || usage
+  ui_init "$colour"
   [ -e "$src/.git" ] || die 2 "$src is not a repository"
   src=$(realpath -- "$src")
   [ "$(git -C "$src" rev-parse --show-toplevel)" = "$src" ] || die 2 "$(tilde "$src") is not the top of a repository"
@@ -2305,6 +2730,8 @@ move_cmd() {
   [ -z "$ng" ] || [ -n "$fill" ] || taken "$ng" "$name" "$name"
   branch=$(git -C "$src" symbolic-ref --short -q HEAD || true)
   [ "$kind" = local ] || [ -n "$branch" ] || die 1 "$(tilde "$src") is on no branch: check its branch out first"
+  # The last thing that can refuse the whole move: a session open in what moves.
+  claude_precheck "$src" "$dest" || exit 1
   if [ -n "$okind" ]; then
     remove_entry "$ogd" "$okind" "$oname" "$opath" "$dest" false || exit 1
   else
@@ -2330,8 +2757,9 @@ move_cmd() {
   # The repository is moved: what is keyed by its place follows, or is left, said.
   local rewrote=0
   rewrite_move "$src" "$dest" || rewrote=1
+  claude_after_move "$src" "$dest" || rewrote=1
   mentions "$src" "$dest"
-  [ "$rewrote" -eq 0 ] || echo "the move itself is done; the files keyed by place were not rewritten (see above)"
+  [ "$rewrote" -eq 0 ] || echo "the move itself is done; what is keyed by its place was not all carried along (see above)"
   return "$rewrote"
 }
 
@@ -2508,7 +2936,11 @@ group_act_cmd() { # group_act_cmd fetch|pull|push ARGS...
 #             command is `add` in the inner group, which makes the outer ones
 #             let it go
 #   claude    a Claude Code project folder (memory and sessions, kept by the
-#             path a session started in) whose directory is gone
+#             path a session started in) whose directory is gone; when one
+#             clone here has the name of that directory (or of the part of it
+#             above the directory the sessions began in), `doctor --fix`
+#             renames the folder to that clone's (--merge-claude when that
+#             exists), unless a session is open there
 #   mention   a place named in one of the `mentions` files that no longer
 #             exists: a path under the repos root (absolute, ~/, $HOME/ or
 #             Nix's ${config.home.homeDirectory}/), a VS Code workspace's
@@ -2528,7 +2960,6 @@ group_act_cmd() { # group_act_cmd fetch|pull|push ARGS...
 # arrow, then a count by kind. Coloured on a terminal (the kind, paths, the
 # hint) unless NO_COLOR is set; --color=always|never overrides. --json is the
 # same findings, never coloured, for scripts.
-claude_dir=${GROUP_CLAUDE_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}}
 registry=${GROUP_REGISTRY:-${GROUP_DEFAULT_REGISTRY:-}}
 
 doctor_findings=()
@@ -2542,13 +2973,27 @@ finding() { # finding KIND PLACE WHAT [HINT]
 # its origin, when it has one).
 declare -A clone_key=()
 clone_dirs=()
+# `place_dirs`: the clones and their linked worktrees, the places a session may
+# have run in (Claude's folders are kept for those).
+place_dirs=()
 doctor_clones() {
-  local d u
+  local d u w
   mapfile -t clone_dirs < <("$repos_cmd" --json 2>/dev/null | jq -r '.repos[].path')
+  place_dirs=("${clone_dirs[@]}")
   for d in "${clone_dirs[@]}"; do
+    while IFS= read -r w; do
+      [ -z "$w" ] || place_dirs+=("$w")
+    done < <(wt_list "$d")
     u=$(git -C "$d" config --get remote.origin.url 2>/dev/null) || continue
     clone_key[$d]=$(url_key "$u")
   done
+}
+# places_named NAME: the clones and worktrees here whose last part is NAME.
+places_named() {
+  local d
+  for d in "${place_dirs[@]}"; do
+    [ "${d##*/}" != "$1" ] || printf '%s\n' "$d"
+  done | LC_ALL=C sort -u
 }
 # clones_of KEY: the directories here whose origin is KEY, one per line, in
 # any case (GitHub's names ignore it: INDIMO is indimo).
@@ -2704,33 +3149,66 @@ doctor_parents() {
 # Claude Code's project folders: the directory each was kept for, as the
 # newest session in it recorded (the folder's own name is lossy: every
 # character but a letter or a digit becomes -).
-claude_name() { printf '%s\n' "${1//[^A-Za-z0-9]/-}"; }
+# tilde_list PATH...: the paths with the home as ~, comma separated.
+tilde_list() {
+  local p o=""
+  for p in "$@"; do o+="${o:+, }$(tilde "$p")"; done
+  printf '%s\n' "$o"
+}
+# claude_new_place CWD: where a directory that is gone is now, by the name of the
+# clone that holds it: the nearest part of CWD (from the end) that is the name
+# of exactly one clone here, and the rest of CWD below that clone. Succeeds with
+# `np_new` (the place) and `np_exact` (true when it is the clone itself); fails
+# (1) with none, (2) with several clones of that name, `np_clones` (the
+# clones). Not called in a subshell: it sets those.
+np_new="" np_exact=false np_clones=()
+claude_new_place() {
+  local p=$1 rest=""
+  np_new="" np_exact=false np_clones=()
+  while [ -n "$p" ] && [ "$p" != / ] && [ ! -d "$p" ]; do
+    mapfile -t np_clones < <(places_named "${p##*/}")
+    if [ ${#np_clones[@]} -gt 1 ]; then return 2; fi
+    if [ ${#np_clones[@]} -eq 1 ] && [ -d "${np_clones[0]}$rest" ]; then
+      np_new=${np_clones[0]}$rest
+      [ -n "$rest" ] || np_exact=true
+      return 0
+    fi
+    rest=/${p##*/}$rest
+    p=${p%/*}
+  done
+  np_clones=()
+  return 1
+}
 doctor_claude() {
-  local f s cwd c hint to
+  local f cwd c rc hint to what
   [ -d "$claude_dir/projects" ] || return 0
   declare -A claude_names=()
-  for c in "${clone_dirs[@]}"; do claude_names[$(claude_name "$c")]=1; done
+  for c in "${place_dirs[@]}"; do claude_names[$(claude_name "$c")]=1; done
   for f in "$claude_dir/projects"/*/; do
     f=${f%/}
-    # shellcheck disable=SC2012
-    s=$(ls -t "$f"/*.jsonl 2>/dev/null | head -n 1)
-    [ -n "$s" ] || continue
-    cwd=$(grep -o -m 1 '"cwd":"[^"]*"' "$s" | sed -E 's/^"cwd":"(.*)"$/\1/')
+    cwd=$(claude_cwd "$f")
     [ -n "$cwd" ] && [ ! -d "$cwd" ] || continue
     # Renamed already: its sessions began at the old place, and its name is
     # that of a clone here.
     [ -z "${claude_names[${f##*/}]:-}" ] || continue
-    c=$(clones_named "${cwd##*/}" | head -n 1)
+    claude_new_place "$cwd"
+    rc=$?
+    what="kept for $(tilde "$cwd"), which is gone"
     hint=""
-    if [ -n "$c" ]; then
-      to=$claude_dir/projects/$(claude_name "$c")
+    if [ "$rc" -eq 0 ]; then
+      to=$claude_dir/projects/$(claude_name "$np_new")
+      # Named for where its directory is now: renamed already, the sessions still say the old place.
+      [ "$f" != "$to" ] || continue
+      if [ "$np_exact" = true ]; then what+="; $(tilde "$np_new") has its name"; else what+="; $(tilde "$np_new") is its place now"; fi
       if [ -e "$to" ]; then
-        hint="merge it into $(tilde "$to") (that folder exists already)"
+        hint="group doctor --fix --merge-claude (merges it into $(tilde "$to"), that folder exists already)"
       else
-        hint="mv $(tilde "$f") $(tilde "$to")"
+        hint="group doctor --fix (renames it to $(tilde "$to"))"
       fi
+    elif [ "$rc" -eq 2 ]; then
+      what+="; ${#np_clones[@]} clones have its name ($(tilde_list "${np_clones[@]}")): which one is it?"
     fi
-    finding claude "$(tilde "$f")" "kept for $(tilde "$cwd"), which is gone$([ -z "$c" ] || echo "; $(tilde "$c") has its name")" "$hint"
+    finding claude "$(tilde "$f")" "$what" "$hint"
   done
 }
 
@@ -2869,7 +3347,7 @@ doctor_registry() {
 # origin (`clones_of`, any case). Every folder under the key follows (the prefix
 # rule). A key whose repository is cloned nowhere here is left (code-workspace
 # clones it when opened); one with several clones is ambiguous, and said.
-doctor_fix() {
+doctor_fix_places() {
   local place manifest pairs key url c n status=0 cs
   [ -n "$rewrite_places" ] || {
     echo "nothing to mend: dots.group.rewrite names no directory"
@@ -2903,6 +3381,57 @@ doctor_fix() {
   return "$status"
 }
 
+# doctor_fix_claude: for a repository moved by hand, its Claude folder: a folder
+# kept for a directory that is gone, in the name of the one clone here that has
+# the name of that directory (or of the part of it above where the sessions
+# began: claude_new_place), carried as `move` would: renamed, or merged with
+# --merge-claude, and left, said, while a session is open there. A folder named
+# for a clone already is that clone's. Nothing is guessed: several clones of the
+# name are said and left.
+doctor_fix_claude() {
+  local f cwd c rc to status=0
+  [ "$claude_off" = false ] || return 0
+  [ -d "$claude_dir/projects" ] || return 0
+  declare -A claude_names=()
+  for c in "${place_dirs[@]}"; do claude_names[$(claude_name "$c")]=1; done
+  for f in "$claude_dir/projects"/*/; do
+    f=${f%/}
+    [ -d "$f" ] || continue
+    cwd=$(claude_cwd "$f")
+    [ -n "$cwd" ] && [ ! -d "$cwd" ] || continue
+    [ -z "${claude_names[${f##*/}]:-}" ] || continue
+    # Named for where its sessions began, or the report is all that is said.
+    [ "${f##*/}" = "$(claude_name "$cwd")" ] || continue
+    claude_new_place "$cwd"
+    rc=$?
+    case $rc in
+      0) ;;
+      2)
+        blk_head claude "$f"
+        blk_line "kept for $(tilde "$cwd"), which is gone; ${#np_clones[@]} clones have its name ($(tilde_list "${np_clones[@]}")): which one is it?"
+        status=1
+        continue
+        ;;
+      *) continue ;;
+    esac
+    to=$claude_dir/projects/$(claude_name "$np_new")
+    [ "$f" != "$to" ] || continue # named for it already
+    claude_open_check fix true "$cwd" "$np_new" || {
+      status=1
+      continue
+    }
+    claude_carry "$f" "$to" "$cwd" "$np_new" || status=1
+  done
+  return "$status"
+}
+# doctor_fix ONLY: both, for the parts ONLY names (all of them when empty).
+doctor_fix() {
+  local status=0
+  if [[ -z $1 || ",$1," == *",mentions,"* ]]; then doctor_fix_places || status=1; fi
+  if [[ -z $1 || ",$1," == *",claude,"* ]]; then doctor_fix_claude || status=1; fi
+  return "$status"
+}
+
 # doctor_print FINDINGS COLOUR: the findings (a JSON array) for a person; with
 # COLOUR true, in colour. A path is a word that starts with ~/ or /.
 doctor_print() {
@@ -2930,6 +3459,9 @@ doctor_cmd() {
       --json) json=true ;;
       --fix) fix=true ;;
       -n | --dry-run) dry=true ;;
+      --no-claude) claude_off=true ;;
+      --merge-claude) claude_merge=true ;;
+      --sessions-closed) claude_closed=true ;;
       --color=auto | --color=always | --color=never) colour=${1#--color=} ;;
       --only)
         [ $# -ge 2 ] || usage
@@ -2941,17 +3473,20 @@ doctor_cmd() {
     shift
   done
   [ "$dry" = false ] || [ "$fix" = true ] || usage
+  [ "$fix" = true ] || { [ "$claude_off" = false ] && [ "$claude_merge" = false ] && [ "$claude_closed" = false ]; } || usage
+  ui_init "$colour"
   doctor_clones
   # What is mended first, so that the report is of what is left. With -n the
   # report would still list what the mending would have done: it is not made.
-  if [ "$fix" = true ] && [[ -z $only || ",$only," == *",mentions,"* ]]; then
-    if [ "$json" = true ]; then doctor_fix >&2 || fixed=1; else doctor_fix || fixed=1; fi
+  if [ "$fix" = true ] && [[ -z $only || ",$only," == *",mentions,"* || ",$only," == *",claude,"* ]]; then
+    if [ "$json" = true ]; then doctor_fix "$only" >&2 || fixed=1; else doctor_fix "$only" || fixed=1; fi
     if [ "$dry" = true ]; then
+      echo
       echo "(-n: nothing was changed, and there is no report)"
       return "$fixed"
     fi
   elif [ "$fix" = true ]; then
-    echo "nothing to mend in $only: --fix mends the places in the rewrite directories (mentions)"
+    echo "nothing to mend in $only: --fix mends the places in the rewrite directories (mentions) and Claude's folders (claude)"
   fi
   for part in layout members parents claude mentions registry; do
     [[ -z $only || ",$only," == *",$part,"* ]] || continue
