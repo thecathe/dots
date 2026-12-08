@@ -70,6 +70,25 @@ in {
       '';
     };
 
+    rewrite = lib.mkOption {
+      type = lib.types.listOf (lib.types.strMatching "/.+");
+      default = [];
+      example = lib.literalExpression ''["''${config.home.homeDirectory}/workspaces"]'';
+      description = ''
+        Git repositories whose files name repositories by their place, in the
+        layout of the workspaces repository (`vscode/*.code-workspace` folders,
+        `vscode/manifest.json` repos keys, `nvim/<path under ~>/NAME.json`
+        sessions). `group move` rewrites what names the old place to the new
+        one, moves the nvim folder with it, and commits those files alone, as
+        one commit; `group doctor --fix` does the same for a repository moved
+        by hand, taking the old place from the manifest's keys. Nothing is
+        written while a file it would touch has uncommitted changes. Apart from
+        `mentions`, which only lists. A host that has not moved its clones yet
+        sees these files name places it does not have, until it moves them (or
+        runs `group doctor --fix`).
+      '';
+    };
+
     publishPrefix = lib.mkOption {
       type = lib.types.nullOr (lib.types.strMatching "[A-Za-z0-9_.-]+");
       default = null;
@@ -88,7 +107,7 @@ in {
       type = lib.types.package;
       default = import ./package.nix {
         inherit pkgs;
-        inherit (cfg) store storeFile host mentions publishPrefix;
+        inherit (cfg) store storeFile host mentions publishPrefix rewrite;
         # References and group actions go through `repos` (where, --only):
         # the one dots.repos installs, with its root, when it is on.
         repos =
