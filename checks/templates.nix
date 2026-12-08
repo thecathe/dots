@@ -60,7 +60,7 @@
   # it is alejandra (the store path of the formatter names it).
   withFormatter = name: outputs:
     lib.throwIfNot
-    (lib.hasInfix "-alejandra-" (toString outputs.formatter.${system}))
+    (lib.hasInfix "-alejandra-" (toString (outputs.formatter.${system} or "")))
     "${name}: it declares no alejandra `formatter`, so `nix fmt` does nothing in a project made from it";
 in {
   template-formatters =
