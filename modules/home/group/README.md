@@ -56,10 +56,10 @@ the file, so a change needs no rebuild.
 | `group drop NAME...` | deselect a member and delete its checkout (only when all of it is on a remote) |
 | `group new [--adopt] DIR` | a group: empty, or with `--adopt` of a directory that holds clones already (each added in place: a member, or local-only without a remote; worktrees hidden); inside a group it becomes a local-only member of it, and the clones that group already holds in DIR (a `move` into a folder inside a group records them there) go to the new group, which the group around lets go of, one commit each; what it holds deeper down is for a group of its own first (innermost first) |
 | `group publish [--public] [--owner O] [--name N] [DIR]` | create its GitHub repository (private by default), push it; a local-only member becomes a member (refused, before anything is created, while its parent's index still holds paths below it); a group's repository is named with `dots.group.publishPrefix` before its folder name (e.g. `group-research`) |
-| `group move SRC DEST` | move a repository into, out of or between groups; the files in `dots.group.rewrite` that name its old place (and its worktrees') are rewritten to the new one, and the nvim folder moves with it (see "Files keyed by place"); then list where it is still named by its old place (`dots.group.mentions`); when DEST is in no group it is a plain move, and `move` says that `repos` will not list the clone (unless it sits at OWNER/NAME) and the `group new --adopt` that makes the folder a group |
+| `group move [--no-claude] [--merge-claude] [--sessions-closed] SRC DEST` | move a repository into, out of or between groups; the files in `dots.group.rewrite` that name its old place (and its worktrees') are rewritten to the new one, and the nvim folder moves with it (see "Files keyed by place"); its Claude Code folders are renamed (see "Claude Code's project folders"), and the move is refused, before anything changes, while a Claude session is open in it; then list where it is still named by its old place (`dots.group.mentions`); when DEST is in no group it is a plain move, and `move` says that `repos` will not list the clone (unless it sits at OWNER/NAME) and the `group new --adopt` that makes the folder a group |
 | `group rename [DIR] NAME` | rename its GitHub repository (same owner); the clone's origin, the url its group records (committed), and this host's store section follow; what still names the old name is listed (GitHub redirects it until a new repository takes it) |
-| `group doctor [--json] [--only KIND,...] [--color=WHEN]` | read-only: what no longer matches where repositories are: another host's layout (from the store), members moved by hand, a clone two groups record (`parents`: `group -C INNER add CLONE` makes the outer one let it go), Claude Code project folders whose place is gone, places named in `dots.group.mentions` (not a workspace folder the manifest can clone, nor a line saying `group doctor: ignore`), groups with no registry entry; each finding a block with the command that would fix it, coloured on a terminal; exit 1 when something is found |
-| `group doctor --fix [-n]` | what `move` would have done, for a repository moved by hand: rewrites the places in the `dots.group.rewrite` directories (the old place comes from the manifest, not from names), then reports what is left; with `-n` only says and shows what it would do |
+| `group doctor [--json] [--only KIND,...] [--color=WHEN]` | read-only: what no longer matches where repositories are: another host's layout (from the store), members moved by hand, a clone two groups record (`parents`: `group -C INNER add CLONE` makes the outer one let it go), Claude Code project folders whose place is gone (with the `doctor --fix` that carries one when a single clone has its name), places named in `dots.group.mentions` (not a workspace folder the manifest can clone, nor a line saying `group doctor: ignore`), groups with no registry entry; each finding a block with the command that would fix it, coloured on a terminal; exit 1 when something is found |
+| `group doctor --fix [-n] [--no-claude] [--merge-claude] [--sessions-closed]` | what `move` would have done, for a repository moved by hand: rewrites the places in the `dots.group.rewrite` directories (the old place comes from the manifest, not from names) and carries the Claude Code folders (where exactly one clone has the name of the directory they were kept for), then reports what is left; with `-n` only says and shows what it would do |
 | `group push \| pull \| fetch` | the whole group through `repos --only`: everything checked out under it, what its references point at, and the groups that hold those (they record the pushed heads) |
 
 Every command that changes something takes `-n`/`--dry-run`, commits what it changes (one commit per repository, of
@@ -69,9 +69,9 @@ operation is left alone. Run again after an interruption, a command skips what i
 ## Things to know
 
 - **Moving a repository changes its path**: `move` repairs worktrees and says so for `direnv`, rewrites the files in
-  `dots.group.rewrite` (below), and lists the lines in `dots.group.mentions` (hosts, the devlog registry, what is left
-  of the workspaces) that still name the old place; anything else keyed by the path needs updating by hand. `group
-  doctor` finds what is left.
+  `dots.group.rewrite` and carries its Claude Code folders (both below), and lists the lines in `dots.group.mentions`
+  (hosts, the devlog registry, what is left of the workspaces) that still name the old place; anything else keyed by
+  the path needs updating by hand. `group doctor` finds what is left.
 - **On another host**, `group doctor` reads the other hosts' files in the store (each records where its groups are)
   and says what to clone, move or select to match, outermost group first. Move a member's old clone in before
   `sync`, or the sync clones a second copy. A group with no remote cannot come over: publish it first.
@@ -111,3 +111,37 @@ follows `cloakaml`.
   says what to move; move there, then pull the repository.
 - `add` of a clone from elsewhere and `remove --to` move clones too and do not rewrite: `doctor --fix` mends those.
 - Not rewritten, only listed (`mentions`): hosts' `.nix` files, the registry and prose, which are read by a person.
+
+## Claude Code's project folders
+
+Claude Code keeps a project's memory and sessions in `~/.claude/projects/<its directory, every character but a letter
+or a digit as ->/`, so a repository that moves leaves its folder behind, and a session started at the new place sees
+none of it. `move` carries the folders along; `doctor --fix` does the same for a repository moved by hand. (The
+directory is `$GROUP_CLAUDE_DIR`, else `$CLAUDE_CONFIG_DIR`, else `~/.claude`.)
+
+- **Which folders.** The one named for the place, the ones whose sessions began in a directory below it (a moved group
+  takes the folders of everything under it), and the ones of the worktrees that move with the clone. A folder is found by
+  naming places forward and comparing, never by taking a name apart: the name is lossy (`a/b-c` and `a/b/c` are one
+  name, `epi` is the start of `epi-forest`), so a folder whose sessions began at another place of that name is left. A
+  folder already renamed (by an earlier `move`, or by hand) still holds sessions that began at the old place; it is found
+  by its name.
+- **Rename, or merge with a flag.** The folder is renamed when the new one does not exist. When it does, the folder is
+  left, said, exit 1 (the move itself is done), until `--merge-claude`: sessions and memory notes move across, a file
+  with the same name and the same bytes is dropped, one with other bytes refuses the whole merge, nothing changed;
+  `MEMORY.md` gains the lines whose link target the new index lacks (a line the new one has stays as it is) and the lines
+  with no link that it lacks; both `memory/` folders are copied to `~/.cache/group/claude-backup/<time>/` first; the old
+  folder goes only when empty. `-n` says what would move and how many.
+- **No session open.** A session writes to the folder named for where it began: renamed under it, the folder would be
+  written to again under the old name and the transcript split. A session is open when `~/.claude/sessions/<pid>.json`
+  names a pid that is running with that start time (field 22 of `/proc/<pid>/stat`), or a `claude` process (the Nix
+  wrapper `.claude-wrapped` too) runs in the place or below it. **`move` then refuses before it changes anything**
+  (exit 1), naming the session (pid, name, directory); `doctor --fix` leaves that folder and goes on. Close the session
+  and run again, or: `--no-claude` moves the repository and leaves its folders (`doctor --fix` carries them later),
+  `--sessions-closed` when you know better than the check. A registry file that does not have the expected fields refuses
+  the same way when there are folders to carry. A folder written to in the last two minutes is renamed with a note.
+- **`doctor --fix`** reads the folders the way `doctor` does: kept for a directory that is gone, and exactly one clone
+  or worktree has that directory's name (or the name of the part of it above where the sessions began, for a folder of a
+  subdirectory): several are said and left, none is the report's. A session open at the old or the new place refuses
+  that folder.
+- **Other hosts** have their own `~/.claude`: run `group doctor --fix` there after moving the clones.
+- **Not carried:** the text of memory notes and sessions (a note that quotes a path is yours to edit).
