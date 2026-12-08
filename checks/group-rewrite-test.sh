@@ -242,6 +242,13 @@ cp "$root/plain/vscode/manifest.json" "$root/plain.before"
 out=$(GROUP_REWRITE=$root/plain group doctor --fix --only mentions 2>&1)
 check "a directory that is no repository is refused, and its files stay" hasre 'is not a repository: not rewritten' '&&' cmp -s "$root/plain/vscode/manifest.json" "$root/plain.before"
 
+# --- a member moved out of its group goes by another route in `move` (remove, not a plain mv): the same rewrite.
+out=$(group move "$O/grp/beta" "$O/beta-out" 2>&1)
+rc=$?
+check "move out of a group: the places follow there too, in one commit" [ "$rc" -eq 0 ] '&&' [ -d "$O/beta-out/.git" ] '&&' \
+  [ "$(subject "$W")" = "chore(group): git/o/grp/beta is at git/o/beta-out now" ] '&&' holds "$m" '"git/o/beta-out":' '&&' \
+  [ -f "$W/nvim/git/o/beta-out/s3.json" ] '&&' holds "$W/vscode/b.code-workspace" '"path": "../../git/o/beta-out"' '&&' clean "$W"
+
 # --- the places it would make already exist: refused whole, whatever else was to follow.
 # (1) an nvim file at the new place already
 mv "$O/alpha-x" "$O/alpha-y"
