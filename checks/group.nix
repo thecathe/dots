@@ -11,6 +11,10 @@
 #
 # group-doctor: `group doctor` under a throwaway $HOME, with two hosts in the
 # store, Claude Code folders, mention files and a registry.
+#
+# group-rewrite: what `group move` and `group doctor --fix` rewrite in the
+# directories of dots.group.rewrite (a workspaces repository: VS Code
+# workspaces, their manifest, the nvim session tree) under a throwaway $HOME.
 {inputs}: let
   pkgs = inputs.nixpkgs.legacyPackages.x86_64-linux;
   group = import ../modules/home/group/package.nix {inherit pkgs;};
@@ -26,6 +30,10 @@ in {
   '';
   group-doctor = pkgs.runCommand "group-doctor-behaviour" {nativeBuildInputs = [group repos pkgs.git pkgs.jq];} ''
     bash ${./group-doctor-test.sh}
+    touch $out
+  '';
+  group-rewrite = pkgs.runCommand "group-rewrite-behaviour" {nativeBuildInputs = [group repos pkgs.git pkgs.jq];} ''
+    bash ${./group-rewrite-test.sh}
     touch $out
   '';
 }

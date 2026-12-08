@@ -42,7 +42,9 @@
 #                                        below it)
 #   group move SRC DEST                  a repository to another place, in or out of groups,
 #                                        and where it is still named by its old place; says so
-#                                        when DEST is in no group (a plain move)
+#                                        when DEST is in no group (a plain move); the files in
+#                                        `dots.group.rewrite` (workspaces, their manifest, nvim
+#                                        sessions) are rewritten to the new place, one commit
 #   group rename [DIR] NAME              its GitHub repository renamed (same owner), and the
 #                                        origin, the group's .gitmodules and the store following
 #
@@ -55,6 +57,9 @@
 #                                        what no longer matches the places repositories are in:
 #                                        another host's layout, members moved by hand, Claude
 #                                        Code's folders, the `mentions` files, the registry
+#   group doctor --fix [-n]              mends what it can, then reports what is left: the places
+#                                        in the `rewrite` directories, for repositories moved by
+#                                        hand (-n: only says what it would do, and reports nothing)
 #
 # The store (GROUP_STORE, `dots.group.store`) is a directory, in practice a
 # private repository (the hosts flake, whose Nix never reads the file), that
@@ -132,6 +137,10 @@ mention_places=${GROUP_MENTIONS:-${GROUP_DEFAULT_MENTIONS:-}}
 # What `publish` puts before a group's folder name, for its repository's name
 # (`dots.group.publishPrefix`, e.g. group-); empty, the folder's name alone.
 publish_prefix=${GROUP_PUBLISH_PREFIX-${GROUP_DEFAULT_PUBLISH_PREFIX:-}}
+# The directories whose files name repositories by their place, rewritten by
+# `move` and `doctor --fix` (`dots.group.rewrite`, one per line; see "rewriting
+# what is keyed by place"). GROUP_REWRITE= in the environment switches it off.
+rewrite_places=${GROUP_REWRITE-${GROUP_DEFAULT_REWRITE:-}}
 [ -n "$host" ] || host=$(uname -n)
 
 usage() {
@@ -154,6 +163,8 @@ usage: group [-C DIR] [status] [-r] [-a] [--json] the group's members, with -r t
        group [-C DIR] push|pull|fetch [-n]     the whole group, its references and what holds them
        group doctor [--json] [--only KIND,...] [--color=WHEN]  what no longer matches where repositories
                                                are (read-only); WHEN is auto (a terminal, no NO_COLOR), always, never
+       group doctor --fix [-n]                 mend the places in the dots.group.rewrite directories for
+                                               repositories moved by hand, then report what is left
 NAME is a member's path, or its name in .gitmodules; `papers/survey-beam` goes through the member `papers`.
 The store is GROUP_STORE (dots.group.store), this host's file in it GROUP_STORE_FILE ({host}: the host,
 default hosts/{host}.conf); this host is GROUP_HOST, else its hostname.
@@ -1945,9 +1956,288 @@ mentions() {
   if [ -n "$found" ]; then
     n=$(grep -c . <<<"$found")
     echo "these still name the old place (update them):"
-    head -n 30 <<<"$found" | sed 's/^/  /'
+    head -n 30 <<<"$found" | cut -c1-200 | sed 's/^/  /'
     [ "$n" -le 30 ] || echo "  ... and $((n - 30)) more"
   fi
+}
+
+# --- rewriting what is keyed by place (`dots.group.rewrite`) --------------------
+#
+# Each directory in GROUP_REWRITE is a repository whose files name repositories
+# by their place, in the layout of ~/workspaces:
+#
+#     vscode/*.code-workspace          folders, `../../<path under ~>`: relative to the file
+#     vscode/manifest.json             `repos`: <path under ~> -> url (and `untracked`)
+#     nvim/<path under ~>/NAME.json    a folder per project; absolute paths inside
+#
+# `move` (the pair is the old and the new place, and those of the worktrees that
+# moved with it) and `doctor --fix` (the pair is read from the manifest: a key
+# that is gone, its url, the one clone here with that origin) rewrite what names
+# the old place: plain text substitution, not jq, so that comments and layout
+# stay. A place is named when no [A-Za-z0-9_.-] stands on either side of it, so
+# `cloakaml` never touches `cloakaml-x` and `cloakaml/lib` follows `cloakaml`,
+# and when it is anchored as its kind of file spells a place under ~:
+# `/home/<any user>/PATH` (the user stays: hosts have different logins), `"PATH`
+# for a manifest's keys, and `../` as many times as the file is deep below ~ for a
+# workspace. All pairs are applied in one pass, the longest first, and nothing
+# written is read again. The nvim folder that mirrors the place moves with it.
+# The files are committed in their own repository, those paths alone, as one
+# commit. Nothing is written unless every file it would touch is tracked and
+# unmodified (the pairs of `doctor --fix` come from the manifest's old keys, so a
+# half-finished rewrite would lose them), and none of the new keys or paths
+# exists already.
+rw_awk=$(
+  cat <<'AWK'
+function fits(t, p, o,   c, left, re, i, rel, s0) {
+  c = substr(t, p + length(o), 1)
+  if (c != "" && c ~ /[A-Za-z0-9_.-]/) return 0
+  c = substr(t, p - 1, 1)
+  if (bare && c == "\"") return 1
+  if (c != "/") return 0
+  s0 = (p > 200 ? p - 200 : 1)
+  left = substr(t, s0, p - s0)
+  if (left ~ /(^|[^A-Za-z0-9_.\/-])\/home\/[^\/"\\ ]+\/$/) return 1
+  if (depth > 0) {
+    rel = ""
+    for (i = 0; i < depth; i++) rel = rel "\\.\\./"
+    re = "(^|[^A-Za-z0-9_.\\/-])" rel "$"
+    if (left ~ re) return 1
+  }
+  return 0
+}
+BEGIN {
+  ORS = ""
+  n = 0
+  while ((getline l < pairs) > 0) {
+    split(l, a, "\t")
+    if (a[1] == "") continue
+    n++; old[n] = a[1]; new[n] = a[2]
+  }
+  # The whole file is one record from here on: no byte of it is a separator.
+  RS = "\001"
+}
+{
+  text = $0
+  out = ""
+  pos = 1
+  len = length(text)
+  for (i = 1; i <= n; i++) nxt[i] = -1
+  while (pos <= len) {
+    best = 0
+    for (i = 1; i <= n; i++) {
+      # nxt[i]: the next fitting occurrence of old[i] at or after pos (0: none)
+      if (nxt[i] == 0) continue
+      if (nxt[i] < pos) {
+        k = pos
+        nxt[i] = 0
+        while ((q = index(substr(text, k), old[i])) > 0) {
+          q += k - 1
+          if (fits(text, q, old[i])) { nxt[i] = q; break }
+          k = q + 1
+        }
+      }
+      if (nxt[i] > 0 && (best == 0 || nxt[i] < best || (nxt[i] == best && length(old[i]) > length(old[bi])))) { best = nxt[i]; bi = i }
+    }
+    if (best == 0) break
+    out = out substr(text, pos, best - pos) new[bi]
+    cnt[bi]++
+    pos = best + length(old[bi])
+  }
+  print out substr(text, pos)
+}
+END {
+  if (tally != "") for (i = 1; i <= n; i++) if (cnt[i]) printf "%d\t%s\t%s\n", cnt[i], old[i], new[i] > tally
+}
+AWK
+)
+# rw_text BARE DEPTH PAIRS TALLY [FILE]: FILE (stdin without one) with the places
+# in PAIRS ("OLD<TAB>NEW" per line, paths under ~) rewritten; the count of each
+# pair that was used is written to TALLY.
+rw_text() {
+  awk -v bare="$1" -v depth="$2" -v pairs="$3" -v tally="$4" "$rw_awk" ${5:+"$5"}
+}
+# rw_depth FILE: how many folders deep FILE's directory is below ~ (0: not below it).
+rw_depth() {
+  local d
+  d=$(dirname -- "$1")
+  case $d in
+    "$HOME"/*)
+      d=${d#"$HOME"/}
+      echo $(($(tr -cd / <<<"$d" | wc -c) + 1))
+      ;;
+    *) echo 0 ;;
+  esac
+}
+
+# rewrite_apply PLACE MESSAGE PAIRS: rewrite what PLACE keys by the places in
+# PAIRS, and commit it (a line of PAIRS: OLD<TAB>NEW, paths under ~). With -n,
+# say what would change and show it. Exit 1 when it was refused, having changed
+# nothing (the reasons are printed).
+rewrite_apply() {
+  local place=$1 msg=$2 pairs=$3 work why f rel dest d nd bare depth new i n o p manifest dups
+  local files=() refusals=() paths=() ch_rel=() ch_dest=() ch_new=() ch_tal=() moved=false
+  declare -A dirmap=() dirty=()
+  [ -d "$place" ] || return 0
+  if [ "$(git -C "$place" rev-parse --show-toplevel 2>/dev/null)" != "$(realpath -- "$place")" ]; then
+    echo "$(tilde "$place") is not a repository: not rewritten"
+    return 1
+  fi
+  if why=$(busy "$place"); then
+    echo "$(tilde "$place"): $why: not rewritten"
+    return 1
+  fi
+  work=$(mktemp -d)
+  mapfile -d '' -t files < <(
+    {
+      find "$place/vscode" -maxdepth 1 -type f \( -name '*.code-workspace' -o -name manifest.json \) -print0
+      find "$place/nvim" -type f -print0
+    } 2>/dev/null | LC_ALL=C sort -z
+  )
+  i=0
+  for f in "${files[@]}"; do
+    rel=${f#"$place"/}
+    dest=$rel new="" bare=x depth=0
+    case $rel in
+      vscode/manifest.json) bare=1 ;;
+      vscode/*.code-workspace)
+        bare=0
+        depth=$(rw_depth "$f")
+        ;;
+      nvim/*.json) bare=0 ;;
+    esac
+    # The nvim folder mirrors the place: the file goes where the folder does.
+    case $rel in
+      nvim/*/*)
+        d=$(dirname -- "$rel")
+        d=${d#nvim/}
+        if [ -z "${dirmap[$d]+x}" ]; then
+          nd=$(printf '"%s"' "$d" | rw_text 1 0 "$pairs" /dev/null)
+          nd=${nd#\"}
+          dirmap[$d]=${nd%\"}
+        fi
+        [ "${dirmap[$d]}" = "$d" ] || dest=nvim/${dirmap[$d]}/${rel##*/}
+        ;;
+    esac
+    if [ "$bare" != x ]; then
+      rw_text "$bare" "$depth" "$pairs" "$work/tally.$i" "$f" >"$work/new.$i"
+      if cmp -s -- "$f" "$work/new.$i"; then
+        rm -f -- "$work/new.$i" "$work/tally.$i"
+      else
+        new=$work/new.$i
+        # What was JSON stays JSON (a workspace may carry comments: no test).
+        case $rel in
+          *.json)
+            if jq empty "$f" 2>/dev/null && ! jq empty "$new" 2>/dev/null; then
+              refusals+=("$rel: the rewrite would leave it invalid JSON")
+            fi
+            ;;
+        esac
+      fi
+    fi
+    if [ -n "$new" ] || [ "$dest" != "$rel" ]; then
+      ch_rel+=("$rel") ch_dest+=("$dest") ch_new+=("$new") ch_tal+=("$work/tally.$i")
+      [ "$dest" = "$rel" ] || moved=true
+    fi
+    i=$((i + 1))
+  done
+  # Two of the manifest's repos keys must not become one.
+  manifest=$place/vscode/manifest.json
+  if [ -f "$manifest" ]; then
+    dups=$(jq -r '.repos // {} | keys[] | "\"" + . + "\""' "$manifest" 2>/dev/null | rw_text 1 0 "$pairs" /dev/null | tr -d '"' | LC_ALL=C sort | uniq -d)
+    [ -z "$dups" ] || refusals+=("vscode/manifest.json: the rewrite would make one repos key of two: $(paste -sd' ' - <<<"$dups")")
+  fi
+  # Every file it touches is tracked and unmodified; every file it makes is new.
+  while IFS= read -r -d '' p; do
+    dirty[${p:3}]=${p:0:2}
+    case ${p:0:1} in R | C) IFS= read -r -d '' p && dirty[$p]=moved ;; esac
+  done < <(git -C "$place" status --porcelain=v1 -z --untracked-files=all)
+  for i in "${!ch_rel[@]}"; do
+    rel=${ch_rel[i]} dest=${ch_dest[i]}
+    [ -z "${dirty[$rel]:-}" ] || refusals+=("$rel has uncommitted changes")
+    if [ "$dest" != "$rel" ]; then
+      [ ! -e "$place/$dest" ] || refusals+=("$dest exists already")
+    fi
+  done
+  if [ ${#refusals[@]} -gt 0 ]; then
+    echo "not rewritten in $(tilde "$place"), which would have changed ${#ch_rel[@]} file(s):"
+    printf '  %s\n' "${refusals[@]}"
+    echo "  commit or discard those and run \`group doctor --fix\`; nothing was changed"
+    rm -rf -- "$work"
+    return 1
+  fi
+  if [ ${#ch_rel[@]} -eq 0 ]; then
+    rm -rf -- "$work"
+    return 0
+  fi
+  if [ "$dry" = true ]; then echo "would rewrite in $(tilde "$place"):"; else echo "rewrite in $(tilde "$place"):"; fi
+  for i in "${!ch_rel[@]}"; do
+    rel=${ch_rel[i]} dest=${ch_dest[i]} new=${ch_new[i]}
+    n=0
+    [ ! -f "${ch_tal[i]}" ] || n=$(awk -F'\t' '{ s += $1 } END { print s + 0 }' "${ch_tal[i]}")
+    if [ "$dest" != "$rel" ]; then o="$rel -> $dest"; else o=$rel; fi
+    if [ -n "$new" ]; then echo "  $o: $n place(s)"; else echo "  $o"; fi
+    if [ "$dry" = true ] && [ -n "$new" ]; then
+      # A file of long lines (an nvim session is one line of JSON) is counted, not shown.
+      if awk 'length($0) > 400 { f = 1 } END { exit f }' "$new"; then
+        diff -u --label "a/$rel" --label "b/$dest" "$place/$rel" "$new" | sed 's/^/    /'
+      else
+        awk -F'\t' '{ print "    " $1 " x " $2 " -> " $3 }' "${ch_tal[i]}"
+      fi
+    fi
+  done
+  if [ "$dry" = true ]; then
+    commit_paths "$place" "$msg" "${paths[@]}"
+    rm -rf -- "$work"
+    return 0
+  fi
+  for i in "${!ch_rel[@]}"; do
+    rel=${ch_rel[i]} dest=${ch_dest[i]} new=${ch_new[i]}
+    paths+=("$rel")
+    if [ "$dest" != "$rel" ]; then
+      paths+=("$dest")
+      mkdir -p -- "$(dirname -- "$place/$dest")" && mv -- "$place/$rel" "$place/$dest" || return 1
+    fi
+    [ -z "$new" ] || cat -- "$new" >"$place/$dest" || return 1
+  done
+  [ "$moved" = false ] || find "$place/nvim" -mindepth 1 -type d -empty -delete
+  rm -rf -- "$work"
+  commit_paths "$place" "$msg" "${paths[@]}"
+}
+# rewrite_message PAIRS: the commit message for a rewrite of those pairs.
+rewrite_message() {
+  local n o nw
+  n=$(grep -c . "$1")
+  if [ "$n" -eq 1 ]; then
+    IFS=$'\t' read -r o nw <"$1"
+    printf 'chore(group): %s is at %s now' "$o" "$nw"
+  else
+    printf 'chore(group): %s places moved\n\n' "$n"
+    awk -F'\t' '{ print $1 " -> " $2 }' "$1"
+  fi
+}
+# rewrite_move SRC DEST: after `move`, the places of the repository (and of the
+# worktrees that moved with it: old_wts, moved_wts) in each rewrite directory.
+rewrite_move() {
+  [ -n "$rewrite_places" ] || return 0
+  local pairs i status=0 place
+  local olds=("$1") news=("$2")
+  olds+=("${old_wts[@]}") news+=("${moved_wts[@]}")
+  pairs=$(mktemp)
+  for i in "${!olds[@]}"; do
+    case ${olds[i]} in "$HOME"/*) ;; *) continue ;; esac
+    case ${news[i]} in
+      "$HOME"/*) printf '%s\t%s\n' "${olds[i]#"$HOME"/}" "${news[i]#"$HOME"/}" >>"$pairs" ;;
+      *) echo "note: $(tilde "${news[i]}") is not under ~, so the files keyed by place were left as they are" ;;
+    esac
+  done
+  if [ -s "$pairs" ]; then
+    while IFS= read -r place; do
+      [ -n "$place" ] || continue
+      rewrite_apply "$place" "$(rewrite_message "$pairs")" "$pairs" || status=1
+    done <<<"$rewrite_places"
+  fi
+  rm -f -- "$pairs"
+  return $status
 }
 
 # no_group_note DEST: a repository was moved to DEST, which lies in no group, so
@@ -2037,7 +2327,12 @@ move_cmd() {
   store_rekey "path:${src#"$HOME"/}" "path:${dest#"$HOME"/}"
   store_repath "$src" "$dest"
   [ -n "$ng" ] || no_group_note "$dest"
+  # The repository is moved: what is keyed by its place follows, or is left, said.
+  local rewrote=0
+  rewrite_move "$src" "$dest" || rewrote=1
   mentions "$src" "$dest"
+  [ "$rewrote" -eq 0 ] || echo "the move itself is done; the files keyed by place were not rewritten (see above)"
+  return "$rewrote"
 }
 
 # rename [-n] [DIR] NAME: the GitHub repository of DIR (default: the one you
@@ -2115,7 +2410,7 @@ rename_mentions() {
   [ -n "$found" ] || return 0
   n=$(grep -c . <<<"$found")
   echo "these still name $1 (update them):"
-  head -n 30 <<<"$found" | sed 's/^/  /'
+  head -n 30 <<<"$found" | cut -c1-200 | sed 's/^/  /'
   [ "$n" -le 30 ] || echo "  ... and $((n - 30)) more"
 }
 
@@ -2568,6 +2863,46 @@ doctor_registry() {
   done
 }
 
+# doctor_fix: for a repository moved by hand, the files keyed by place in the
+# rewrite directories. The pair comes from the manifest, never from names: a
+# `repos` key whose place is gone, its url, and the one clone here with that
+# origin (`clones_of`, any case). Every folder under the key follows (the prefix
+# rule). A key whose repository is cloned nowhere here is left (code-workspace
+# clones it when opened); one with several clones is ambiguous, and said.
+doctor_fix() {
+  local place manifest pairs key url c n status=0 cs
+  [ -n "$rewrite_places" ] || {
+    echo "nothing to mend: dots.group.rewrite names no directory"
+    return 0
+  }
+  while IFS= read -r place; do
+    manifest=$place/vscode/manifest.json
+    [ -n "$place" ] && [ -f "$manifest" ] || continue
+    pairs=$(mktemp)
+    while IFS=$'\t' read -r key url; do
+      [ ! -e "$HOME/$key" ] || continue
+      mapfile -t cs < <(clones_of "$(url_key "$url")")
+      n=${#cs[@]}
+      [ "$n" -gt 0 ] || continue
+      if [ "$n" -gt 1 ]; then
+        echo "left alone: $key is cloned $n times here ($(paste -sd' ' - < <(for c in "${cs[@]}"; do tilde "$c"; echo; done))): which one is it?"
+        continue
+      fi
+      case ${cs[0]} in
+        "$HOME"/*) printf '%s\t%s\n' "$key" "${cs[0]#"$HOME"/}" >>"$pairs" ;;
+        *) echo "left alone: $key is at $(tilde "${cs[0]}"), which is not under ~" ;;
+      esac
+    done < <(jq -r '.repos // {} | to_entries[] | select(.value | type == "string") | [.key, .value] | @tsv' "$manifest" 2>/dev/null)
+    if [ -s "$pairs" ]; then
+      rewrite_apply "$place" "$(rewrite_message "$pairs")" "$pairs" || status=1
+    else
+      echo "$(tilde "$place"): no repos key in its manifest names a place that is gone and has a clone elsewhere"
+    fi
+    rm -f -- "$pairs"
+  done <<<"$rewrite_places"
+  return "$status"
+}
+
 # doctor_print FINDINGS COLOUR: the findings (a JSON array) for a person; with
 # COLOUR true, in colour. A path is a word that starts with ~/ or /.
 doctor_print() {
@@ -2589,10 +2924,12 @@ doctor_print() {
   ' <<<"$1"
 }
 doctor_cmd() {
-  local json=false only="" part found colour=auto
+  local json=false only="" part found colour=auto fix=false fixed=0
   while [ $# -gt 0 ]; do
     case $1 in
       --json) json=true ;;
+      --fix) fix=true ;;
+      -n | --dry-run) dry=true ;;
       --color=auto | --color=always | --color=never) colour=${1#--color=} ;;
       --only)
         [ $# -ge 2 ] || usage
@@ -2603,7 +2940,19 @@ doctor_cmd() {
     esac
     shift
   done
+  [ "$dry" = false ] || [ "$fix" = true ] || usage
   doctor_clones
+  # What is mended first, so that the report is of what is left. With -n the
+  # report would still list what the mending would have done: it is not made.
+  if [ "$fix" = true ] && [[ -z $only || ",$only," == *",mentions,"* ]]; then
+    if [ "$json" = true ]; then doctor_fix >&2 || fixed=1; else doctor_fix || fixed=1; fi
+    if [ "$dry" = true ]; then
+      echo "(-n: nothing was changed, and there is no report)"
+      return "$fixed"
+    fi
+  elif [ "$fix" = true ]; then
+    echo "nothing to mend in $only: --fix mends the places in the rewrite directories (mentions)"
+  fi
   for part in layout members parents claude mentions registry; do
     [[ -z $only || ",$only," == *",$part,"* ]] || continue
     "doctor_$part"

@@ -56,9 +56,10 @@ the file, so a change needs no rebuild.
 | `group drop NAME...` | deselect a member and delete its checkout (only when all of it is on a remote) |
 | `group new [--adopt] DIR` | a group: empty, or with `--adopt` of a directory that holds clones already (each added in place: a member, or local-only without a remote; worktrees hidden); inside a group it becomes a local-only member of it, and the clones that group already holds in DIR (a `move` into a folder inside a group records them there) go to the new group, which the group around lets go of, one commit each; what it holds deeper down is for a group of its own first (innermost first) |
 | `group publish [--public] [--owner O] [--name N] [DIR]` | create its GitHub repository (private by default), push it; a local-only member becomes a member (refused, before anything is created, while its parent's index still holds paths below it); a group's repository is named with `dots.group.publishPrefix` before its folder name (e.g. `group-research`) |
-| `group move SRC DEST` | move a repository into, out of or between groups, and list where it is still named by its old place (`dots.group.mentions`); when DEST is in no group it is a plain move, and `move` says that `repos` will not list the clone (unless it sits at OWNER/NAME) and the `group new --adopt` that makes the folder a group |
+| `group move SRC DEST` | move a repository into, out of or between groups; the files in `dots.group.rewrite` that name its old place (and its worktrees') are rewritten to the new one, and the nvim folder moves with it (see "Files keyed by place"); then list where it is still named by its old place (`dots.group.mentions`); when DEST is in no group it is a plain move, and `move` says that `repos` will not list the clone (unless it sits at OWNER/NAME) and the `group new --adopt` that makes the folder a group |
 | `group rename [DIR] NAME` | rename its GitHub repository (same owner); the clone's origin, the url its group records (committed), and this host's store section follow; what still names the old name is listed (GitHub redirects it until a new repository takes it) |
 | `group doctor [--json] [--only KIND,...] [--color=WHEN]` | read-only: what no longer matches where repositories are: another host's layout (from the store), members moved by hand, a clone two groups record (`parents`: `group -C INNER add CLONE` makes the outer one let it go), Claude Code project folders whose place is gone, places named in `dots.group.mentions` (not a workspace folder the manifest can clone, nor a line saying `group doctor: ignore`), groups with no registry entry; each finding a block with the command that would fix it, coloured on a terminal; exit 1 when something is found |
+| `group doctor --fix [-n]` | what `move` would have done, for a repository moved by hand: rewrites the places in the `dots.group.rewrite` directories (the old place comes from the manifest, not from names), then reports what is left; with `-n` only says and shows what it would do |
 | `group push \| pull \| fetch` | the whole group through `repos --only`: everything checked out under it, what its references point at, and the groups that hold those (they record the pushed heads) |
 
 Every command that changes something takes `-n`/`--dry-run`, commits what it changes (one commit per repository, of
@@ -67,9 +68,10 @@ operation is left alone. Run again after an interruption, a command skips what i
 
 ## Things to know
 
-- **Moving a repository changes its path**: `move` repairs worktrees and says so for `direnv`, and lists the lines
-  in `dots.group.mentions` (hosts, the workspaces manifest, the devlog registry) that still name the old place; editor
-  workspaces and anything else keyed by the path need updating by hand. `group doctor` finds what is left.
+- **Moving a repository changes its path**: `move` repairs worktrees and says so for `direnv`, rewrites the files in
+  `dots.group.rewrite` (below), and lists the lines in `dots.group.mentions` (hosts, the devlog registry, what is left
+  of the workspaces) that still name the old place; anything else keyed by the path needs updating by hand. `group
+  doctor` finds what is left.
 - **On another host**, `group doctor` reads the other hosts' files in the store (each records where its groups are)
   and says what to clone, move or select to match, outermost group first. Move a member's old clone in before
   `sync`, or the sync clones a second copy. A group with no remote cannot come over: publish it first.
@@ -79,3 +81,33 @@ operation is left alone. Run again after an interruption, a command skips what i
   `group push -n` shows every repository it would touch.
 - **References are found through `repos where`**, which looks at the repositories `repos` lists (its owner filter
   applies).
+
+## Files keyed by place
+
+`dots.group.rewrite` lists git repositories whose files name repositories by their place, in the layout of the
+workspaces repository (hosts: `~/workspaces`):
+
+| File | Names a place as |
+|---|---|
+| `vscode/*.code-workspace` | a folder, `../../<path under ~>`, relative to the file (as many `../` as the file is deep below `~`) |
+| `vscode/manifest.json` | a `repos` key or an `untracked` entry, `<path under ~>` |
+| `nvim/<path under ~>/NAME.json` | the folder that mirrors the place (a session per file); the absolute paths inside, `/home/<user>/<path under ~>` for any user |
+
+`move` (and `doctor --fix`, for a repository moved by hand) rewrites what names the old place, and the places of the
+worktrees that moved with it, and moves the nvim folder: one commit in that repository, of those files alone. `-n`
+prints the diff. The rewrite is plain text substitution, not `jq`, so comments and layout stay. A place is named only
+when no `[A-Za-z0-9_.-]` stands on either side of it: `cloakaml` never touches `cloakaml-x`, and `cloakaml/lib/modes`
+follows `cloakaml`.
+
+- **`doctor --fix` takes the old place from the manifest**, not from names: a `repos` key whose place is gone, its url,
+  and the one clone here with that origin (several are said and left alone; none is on demand, `code-workspace` clones
+  it when opened). A new name is no problem, and every folder under the key follows.
+- **A dirty file refuses it all.** Nothing is written unless every file it would touch is tracked and has no
+  uncommitted changes, none of the new keys or nvim files exists already, and the repository is on a branch: a half
+  rewrite would lose the old keys the next `doctor --fix` reads. `move` then still moves the repository, says why it
+  did not rewrite and exits 1; commit or discard, then run `group doctor --fix`.
+- **Other hosts see stale workspaces until they move too.** The files are the same on every host, so once the rewrite is
+  pushed, a host that has not moved its clones has workspaces that name places it does not have: its `group doctor`
+  says what to move; move there, then pull the repository.
+- `add` of a clone from elsewhere and `remove --to` move clones too and do not rewrite: `doctor --fix` mends those.
+- Not rewritten, only listed (`mentions`): hosts' `.nix` files, the registry and prose, which are read by a person.
