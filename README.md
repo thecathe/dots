@@ -119,3 +119,8 @@ Nix files are formatted with alejandra, declared as the flake's `formatter`: run
 `nix fmt <files>`). The `formatting` check fails if any `.nix` file is not formatted. The one-off commit that
 formatted the whole repo is listed in `.git-blame-ignore-revs`; to have local `git blame` skip it, run
 `git config blame.ignoreRevsFile .git-blame-ignore-revs`.
+
+A flake that holds Nix files should declare one too, or `nix fmt` has nothing to run there (hosts and webserver did not,
+until 2026-12-08). The Nix-configuration templates (`host-nixos`, `host-home`, `home-manager-user`) do, and the
+`template-formatters` check keeps it so. The language templates do not: they are devShells whose project files are not
+Nix, and what formats such a project is the language's own tool.
