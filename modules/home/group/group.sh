@@ -31,12 +31,18 @@
 #   group drop NAME...                   deselect and delete the checkout (all of it on a remote)
 #   group new [--adopt] DIR              a group: empty, or with --adopt of a directory that holds
 #                                        clones already (each added in place); in a group, a
-#                                        local-only member of it
+#                                        local-only member of it. Clones the group around holds
+#                                        in DIR go to the new group, and it lets them go (one
+#                                        commit each); what it holds deeper down is for a group
+#                                        of its own first (innermost first)
 #   group publish [--public] [--owner O] [--name N] [DIR]
 #                                        its GitHub repository (private by default), pushed;
-#                                        a local-only member becomes a member
+#                                        a local-only member becomes a member (refused, before
+#                                        anything is made, while its parent's index holds paths
+#                                        below it)
 #   group move SRC DEST                  a repository to another place, in or out of groups,
-#                                        and where it is still named by its old place
+#                                        and where it is still named by its old place; says so
+#                                        when DEST is in no group (a plain move)
 #   group rename [DIR] NAME              its GitHub repository renamed (same owner), and the
 #                                        origin, the group's .gitmodules and the store following
 #
@@ -1292,6 +1298,119 @@ taken() { # taken GROUPDIR NAME PATH: exit 1 if an entry has that name or path
   done < <(entries "$1")
 }
 
+# --- a clone two groups record: a folder made a group over clones the group
+# around it holds. A clone has one parent, but `container` asks git for the
+# clone's superproject, which is the inner group as soon as it has the entry, so
+# nothing noticed that the outer one still had it, and `publish` of the inner
+# stopped at `git submodule add` (the outer's index holding paths below it).
+
+# held_below GROUPDIR REL: "kind<TAB>name<TAB>path" of the entries (members and
+# local-only ones) of the group at GROUPDIR whose path is REL or below it.
+held_below() {
+  local kind name path
+  while IFS=$'\t' read -r kind name path; do
+    [ -n "$path" ] || continue
+    case $path in "$2" | "$2"/*) printf '%s\t%s\t%s\n' "$kind" "$name" "$path" ;; esac
+  done < <(entries "$1")
+}
+
+# held_above DIR GROUPDIR: the first group above GROUPDIR (the nearest, then
+# outward) that records the clone at DIR as an entry of its own, as
+# "kind<TAB>groupdir<TAB>name<TAB>path"; fails when none does.
+held_above() {
+  local d=$1 up=$2 next kind name path
+  while next=$(git -C "$(dirname "$up")" rev-parse --show-toplevel 2>/dev/null) && [ -n "$next" ] && [ "$next" != "$up" ]; do
+    up=$next
+    case $d in "$up"/*) ;; *) return 1 ;; esac
+    [ -f "$up/.gitmodules" ] || continue
+    while IFS=$'\t' read -r kind name path; do
+      [ -n "$path" ] && [ "$path" = "${d#"$up"/}" ] || continue
+      printf '%s\t%s\t%s\t%s\n' "$kind" "$up" "$name" "$path"
+      return 0
+    done < <(entries "$up")
+  done
+  return 1
+}
+
+# guard_release GROUPDIR: exit 1 unless GROUPDIR can let an entry go as a commit
+# of its own: it can take a commit (guard), and has nothing staged. The commit
+# takes the whole index: git cannot commit "only" a path that has left the index
+# and is still on disk, it adds the clone back as a link.
+guard_release() {
+  guard "$1"
+  git -C "$1" diff --cached --quiet 2>/dev/null ||
+    die 1 "$(tilde "$1"): not changed: it has staged changes (commit or unstage them first: the commit that lets an entry go takes the whole index)"
+}
+
+# release_entry GROUPDIR KIND NAME PATH NEWGROUP CLONE: GROUPDIR records the
+# clone at CLONE, which NEWGROUP, a group inside it, records now: take its own
+# entry out (a member's index entry and .gitmodules section, or a local-only
+# entry and its ignore line) as one commit. The clone stays where it is, and the
+# exclude lines GROUPDIR kept for its worktrees go.
+release_entry() {
+  local gd=$1 kind=$2 name=$3 path=$4 ng=$5 clone=$6 wt f out msg
+  msg="chore(group): $path is in the group ${ng#"$gd"/} now"
+  case $kind in
+    member)
+      act "take $name ($path) out of $(tilde "$gd"): $(tilde "$ng") holds it now" deregister_now "$gd" "$name" "$path" || return 1
+      if [ "$dry" = false ] && [ -n "$(git -C "$gd" ls-files -- "$path")" ]; then
+        echo "group: $(tilde "$gd"): $path is still in its index" >&2
+        return 1
+      fi
+      ;;
+    local)
+      act "forget the local-only entry $name in $(tilde "$gd"): $(tilde "$ng") holds it now" \
+        git -C "$gd" config -f .gitmodules --remove-section "local.$name" || return 1
+      act "stop hiding /$path/ in its .gitignore" line_drop "$gd/.gitignore" "/$path/" || return 1
+      ;;
+  esac
+  if [ "$dry" = true ]; then
+    echo "would commit in $(tilde "$gd"): $msg"
+    return 0
+  fi
+  if present "$clone"; then
+    while IFS= read -r wt; do
+      case $wt in "$gd"/*) line_drop "$(exclude_file "$gd")" "/${wt#"$gd"/}/" ;; esac
+    done < <(git -C "$clone" worktree list --porcelain 2>/dev/null | awk '/^worktree / { print substr($0, 10) }' | tail -n +2)
+  fi
+  for f in .gitmodules .gitignore; do
+    if [ -e "$gd/$f" ] || git -C "$gd" ls-files --error-unmatch -- "$f" >/dev/null 2>&1; then
+      git -C "$gd" add -A -- "$f" || return 1
+    fi
+  done
+  if out=$(git -C "$gd" commit -q -m "$msg" 2>&1); then
+    echo "commit in $(tilde "$gd"): $msg"
+  else
+    echo "group: $(tilde "$gd"): the commit failed: $(grep -m 1 . <<<"$out")" >&2
+    return 1
+  fi
+  if [ "$kind" = member ] && store_on && store_carry "$(group_key "$gd")" | grep -qxF -- "$name"; then
+    note_carry "$gd" "$name" false
+  fi
+}
+
+# guard_above DIR GROUPDIR: guard_release of every group above GROUPDIR that
+# records the clone at DIR, so that a refusal comes before anything is changed.
+guard_above() {
+  local d=$1 up=$2 r ugd
+  while r=$(held_above "$d" "$up"); do
+    ugd=$(cut -f2 <<<"$r")
+    guard_release "$ugd"
+    up=$ugd
+  done
+}
+
+# release_above DIR GROUPDIR: every group above GROUPDIR that records the clone
+# at DIR lets it go, the nearest first (see release_entry).
+release_above() {
+  local d=$1 gd=$2 up=$2 r kind ugd name path
+  while r=$(held_above "$d" "$up"); do
+    IFS=$'\t' read -r kind ugd name path <<<"$r"
+    release_entry "$ugd" "$kind" "$name" "$path" "$gd" "$d" || return 1
+    up=$ugd
+  done
+}
+
 add_cmd() {
   local kind=member name="" branch="" src="" path=""
   while [ $# -gt 0 ]; do
@@ -1365,6 +1484,7 @@ add_member() {
     case $r in "$gd"/*) look=${r#"$gd"/} ;; esac
   fi
   if find_member "$gd" "$look" 2>/dev/null && [ "$fm_dir" = "$gd" ]; then
+    [ "$fm_kind" = reference ] || guard_above "$gd/$fm_path" "$gd"
     case $kind/$fm_kind in
       member/member) keep_member "$gd" "$fm_name" "$fm_path" || exit 1 ;;
       member/local) local_to_member "$gd" "$fm_name" "$fm_path" || exit 1 ;;
@@ -1372,6 +1492,8 @@ add_member() {
       local/member) die 1 "$fm_path is a member with a remote already" ;;
       */reference) die 1 "$src is a reference: group remove it first" ;;
     esac
+    # Run again after a refusal: a group above that holds the clone still lets it go.
+    release_above "$gd/$fm_path" "$gd" || exit 1
     return 0
   fi
   if [ -d "$src" ] && [ -e "$src/.git" ]; then
@@ -1413,6 +1535,9 @@ add_member() {
   if [ "$dir" != "$target" ] && in_way "$target"; then
     die 1 "$(tilde "$target") is in the way"
   fi
+  # A clone already where it is to be a member of this group may be held by a
+  # group above it (the folder was one of that group's, and became this one).
+  [ -z "$dir" ] || [ "$dir" != "$target" ] || guard_above "$dir" "$gd"
   if [ -n "$dir" ] && [ "$dir" != "$target" ]; then
     move_clone "$dir" "$target" || exit 1
     exclude_worktrees "$gd"
@@ -1425,6 +1550,7 @@ add_member() {
   else
     register_member "$gd" "$name" "$path" "$url" "$branch" || exit 1
   fi
+  [ -z "$dir" ] || [ "$dir" != "$target" ] || release_above "$dir" "$gd" || exit 1
 }
 
 remove_cmd() {
@@ -1478,6 +1604,9 @@ move_out() {
 
 deregister_now() { # deregister_now GROUPDIR NAME PATH
   git -C "$1" rm -q --cached --ignore-unmatch -- "$3" >/dev/null 2>&1
+  # `git rm` refuses while .gitmodules has unstaged changes, and says nothing here:
+  # the plumbing does not look at them.
+  git -C "$1" update-index --force-remove -- "$3" >/dev/null 2>&1
   git -C "$1" config -f .gitmodules --remove-section "submodule.$2" 2>/dev/null
   git -C "$1" config --remove-section "submodule.$2" 2>/dev/null
   return 0
@@ -1600,7 +1729,7 @@ README
 # `group add` of its own (a subshell, so that one refusal does not stop the
 # rest). Returns 1 when any was refused.
 adopt() {
-  local d=$1 c rc=0 kind
+  local d=$1 c rc=0 kind held r
   for c in "$d"/* "$d"/.[!.]*; do
     [ -d "$c" ] || continue
     [ "$(basename "$c")" != .git ] || continue
@@ -1609,7 +1738,9 @@ adopt() {
         kind=member
         git -C "$c" config --get remote.origin.url >/dev/null || kind=local
         if [ "$dry" = true ] && [ ! -e "$d/.git" ]; then
-          echo "would add $(basename "$c") as a $( [ $kind = local ] && echo "local-only member (it has no remote)" || echo member), in place"
+          held=""
+          if r=$(held_above "$c" "$d"); then held=", and take it out of $(tilde "$(cut -f2 <<<"$r")")"; fi
+          echo "would add $(basename "$c") as a $( [ $kind = local ] && echo "local-only member (it has no remote)" || echo member), in place$held"
         else
           (add_member "$d" "$kind" "$c" "" "" "") || rc=1
         fi
@@ -1634,7 +1765,7 @@ adopt() {
 }
 
 new_cmd() {
-  local arg="" dir pg rel adopt_them=false
+  local arg="" dir pg rel adopt_them=false already below k n p
   while [ $# -gt 0 ]; do
     case $1 in
       -n | --dry-run) dry=true ;;
@@ -1660,16 +1791,33 @@ new_cmd() {
   fi
   pg=$(group_around "$dir") || exit 1
   [ -z "$pg" ] || guard "$pg"
+  # Everything that can be refused is, before anything is made. The group around
+  # may hold clones in the folder (`move` into a folder inside a group records
+  # them there): each goes to the new group (adopt moves it), so it must be a
+  # clone here, directly in the folder, and the group around must be able to
+  # let it go. What is deeper down belongs to a group of its own first.
+  already=false
+  if [ -n "$pg" ]; then
+    rel=${dir#"$pg"/}
+    if locals "$pg" | cut -f2 | grep -qxF -- "$rel"; then already=true; else taken "$pg" "$rel" "$rel"; fi
+    below=$(held_below "$pg" "$rel" | awk -F'\t' -v r="$rel" '$3 != r')
+    while IFS=$'\t' read -r k n p; do
+      [ -n "$k" ] || continue
+      case ${p#"$rel"/} in
+        */*) die 1 "$(tilde "$pg") holds $p, below $rel: make ${p%/*} a group first (group new --adopt $(tilde "$pg/${p%/*}")), innermost first" ;;
+      esac
+      present "$pg/$p" || die 1 "$(tilde "$pg") holds $p, which is not checked out here, so it cannot move to the new group: group -C $(tilde "$pg") remove $n first, or check it out and run this again"
+    done <<<"$below"
+    [ -z "$below" ] || guard_release "$pg"
+  fi
   if [ ! -e "$dir/.git" ]; then
     act "make the group $(tilde "$dir") (a repository on main, with a .gitmodules$([ -e "$dir/README.md" ] || echo " and a README"))" \
       new_now "$dir" "$(basename "$dir")" || exit 1
   fi
   if [ -n "$pg" ]; then
-    rel=${dir#"$pg"/}
-    if locals "$pg" | cut -f2 | grep -qxF -- "$rel"; then
+    if [ "$already" = true ]; then
       echo "$rel: a local-only member of $(tilde "$pg") already"
     else
-      taken "$pg" "$rel" "$rel"
       register_local "$pg" "$rel" "$rel" || exit 1
     fi
   fi
@@ -1713,6 +1861,21 @@ publish_cmd() {
   dir=$(git -C "${arg:-$start}" rev-parse --show-toplevel 2>/dev/null) || die 2 "${arg:-$start} is not in a git repository"
   if r=$(container "$dir"); then
     IFS=$'\t' read -r kind pgd pname ppath <<<"$r"
+  fi
+  # A local-only member becomes a member by `git submodule add`, which git
+  # refuses while the group's index holds paths below it (clones it held before
+  # the folder became a group): that would be found out after the GitHub
+  # repository was made, so it is asked first.
+  if [ "$kind" = local ]; then
+    local below n cmds=""
+    below=$(git -C "$pgd" ls-files -- "$ppath/" 2>/dev/null)
+    if [ -n "$below" ]; then
+      n=$(grep -c . <<<"$below")
+      while IFS= read -r r; do
+        cmds+=$'\n'"  group -C $(tilde "$dir") add $(tilde "$pgd/$r")"
+      done < <(head -n 5 <<<"$below")
+      die 1 "$(tilde "$pgd") records $n path$([ "$n" -eq 1 ] || echo s) below $ppath in its index ($(head -n 5 <<<"$below" | paste -sd, - | sed 's/,/, /g')$([ "$n" -le 5 ] || echo ", ...")), so $ppath cannot become its member: git refuses. Nothing was created. They belong to $ppath now; let $(tilde "$pgd") go of each (a clone not checked out here: group -C $(tilde "$pgd") remove NAME):$cmds"
+    fi
   fi
   if git -C "$dir" config --get remote.origin.url >/dev/null; then
     local up=true
@@ -1787,6 +1950,24 @@ mentions() {
   fi
 }
 
+# no_group_note DEST: a repository was moved to DEST, which lies in no group, so
+# it was a plain `mv`: no group records it, and `repos` lists only what sits at
+# OWNER/NAME under its root (or what a group holds, or `extra`), so `repos push`
+# and the bar menu miss it, and `doctor` cannot say where its Claude folder went
+# (it works from the clones `repos` lists). Quiet for a clone at OWNER/NAME.
+no_group_note() {
+  local dest=$1 rel parent
+  rel=${dest#"$repos_root"/}
+  case $dest in
+    "$repos_root"/*) [[ $rel =~ ^[^/]+/[^/]+$ ]] && return 0 ;;
+  esac
+  echo "note: $(tilde "$dest") is in no group, so this was a plain move: nothing records it, and repos lists only what sits at OWNER/NAME under $(tilde "$repos_root") or in a group (repos push and the bar menu will miss it, and group doctor cannot say where its Claude folder went)."
+  parent=$(dirname "$dest")
+  case $parent in
+    "$repos_root"/*/*) echo "  group new --adopt $(tilde "$parent") makes the folder a group of what is in it" ;;
+  esac
+}
+
 move_cmd() {
   local src="" dest="" r okind="" ogd="" oname="" opath="" ng url name kind branch
   while [ $# -gt 0 ]; do
@@ -1855,6 +2036,7 @@ move_cmd() {
   # under it: their sections follow the move. Every section's `path` does.
   store_rekey "path:${src#"$HOME"/}" "path:${dest#"$HOME"/}"
   store_repath "$src" "$dest"
+  [ -n "$ng" ] || no_group_note "$dest"
   mentions "$src" "$dest"
 }
 
@@ -2026,6 +2208,10 @@ group_act_cmd() { # group_act_cmd fetch|pull|push ARGS...
 #   member    a member of a group here is not at its path, but a clone of it is
 #             elsewhere (moved by hand, or not moved yet); or its path holds
 #             another repository
+#   parents   a clone that two groups record (a folder made a group over clones
+#             the group around it holds, before `new --adopt` moved them): the
+#             command is `add` in the inner group, which makes the outer ones
+#             let it go
 #   claude    a Claude Code project folder (memory and sessions, kept by the
 #             path a session started in) whose directory is gone
 #   mention   a place named in one of the `mentions` files that no longer
@@ -2039,8 +2225,8 @@ group_act_cmd() { # group_act_cmd fetch|pull|push ARGS...
 #             clones it when the workspace is opened), and anything on a line
 #             that says `group doctor: ignore` (an example of a wrong path)
 #   registry  a group here with a remote and no entry in the devlog's registry
-# `--only KIND,...` runs those parts alone (layout, members, claude, mentions,
-# registry). Exit 0 when nothing is found, 1 when something is.
+# `--only KIND,...` runs those parts alone (layout, members, parents, claude,
+# mentions, registry). Exit 0 when nothing is found, 1 when something is.
 #
 # Printed for a person: one block per finding with a blank line between them,
 # each clause of `what` (joined by "; ") on a line of its own, the hint after an
@@ -2186,6 +2372,38 @@ doctor_members() {
       finding member "$(tilde "$d/$path")" "not here, but $k is cloned at $(tilde "$found")" "group move $(tilde "$found") $(tilde "$d/$path")"
     done < <(members "$d")
   done
+}
+
+# A clone two groups record: the group around a folder holds a clone as a
+# member, and the group the folder was made holds it too (`new --adopt` over
+# clones its parent held, before that moved them). `add` in the inner group
+# makes the outer ones let it go.
+doctor_parents() {
+  local d name path c h holders what inner
+  declare -A held=()
+  for d in "${clone_dirs[@]}"; do
+    is_group "$d" || continue
+    while IFS=$'\t' read -r name path; do
+      [ -n "$path" ] || continue
+      present "$d/$path" || continue
+      held[$d/$path]+="$d"$'\n'
+    done < <(
+      members "$d"
+      locals "$d"
+    )
+  done
+  while IFS= read -r c; do
+    [ -n "$c" ] || continue
+    # The groups that hold it, the outermost first: all are above it.
+    mapfile -t holders < <(grep . <<<"${held[$c]}" | sort -u | awk '{ print length($0) "\t" $0 }' | sort -n | cut -f2)
+    [ "${#holders[@]}" -ge 2 ] || continue
+    what="" inner=""
+    for h in "${holders[@]}"; do
+      what+="${what:+; }$(tilde "$h") holds it as ${c#"$h"/}"
+      inner=$h
+    done
+    finding parents "$(tilde "$c")" "$what" "group -C $(tilde "$inner") add $(tilde "$c")"
+  done < <(printf '%s\n' "${!held[@]}" | LC_ALL=C sort)
 }
 
 # Claude Code's project folders: the directory each was kept for, as the
@@ -2359,7 +2577,7 @@ doctor_print() {
   jq -r --arg e "$e" --arg n "$n" '
     def c($code): if $e == "" then "" else $e + "[" + $code + "m" end;
     def off: c("0");
-    def kindc: {layout: "1;35", carry: "1;35", member: "1;34", claude: "1;34", mention: "1;33", registry: "1;31"}[.] // "1";
+    def kindc: {layout: "1;35", carry: "1;35", member: "1;34", parents: "1;34", claude: "1;34", mention: "1;33", registry: "1;31"}[.] // "1";
     def paths: if $e == "" then . else gsub("(?<s>^|[ (])(?<p>~?/[^ ,;()]*[^ ,;().:])"; .s + c("36") + .p + off) end;
     (map(
       (.kind as $k | c($k | kindc) + $k + off) + "  " + c("1") + .place + off + "\n"
@@ -2386,7 +2604,7 @@ doctor_cmd() {
     shift
   done
   doctor_clones
-  for part in layout members claude mentions registry; do
+  for part in layout members parents claude mentions registry; do
     [[ -z $only || ",$only," == *",$part,"* ]] || continue
     "doctor_$part"
   done
