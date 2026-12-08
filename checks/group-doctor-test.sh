@@ -208,7 +208,7 @@ check "claude: one finding, the folder whose place is gone" [ "$(kinds)" = claud
   [ "$(jq -r '.findings[0].place' <<<"$json")" = "$cl/-old" ] '&&' \
   [ "$(jq -r '.findings[0].what' <<<"$json")" = "kept for ~/old/place/grp, which is gone; ~/git/o/grp has its name" ]
 check "claude: the clone's own folder exists, so it is to merge" \
-  [ "$(jq -r '.findings[0].hint' <<<"$json")" = "merge it into $cl/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$G/grp") (that folder exists already)" ]
+  [ "$(jq -r '.findings[0].hint' <<<"$json")" = "group doctor --fix --merge-claude (merges it into $cl/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$G/grp"), that folder exists already)" ]
 out=$(jq -r '.findings[].place' <<<"$json")
 
 # --- mentions: places named in config files.
@@ -273,7 +273,7 @@ check "all: every part runs; m is carried here now, so no carry finding" [ "$(ki
 out=$(group doctor --color=never)
 check "text: kind and place, then each clause on its own line, the hint after an arrow" \
   has "claude  $GROUP_CLAUDE_DIR/projects/-old" '&&' has "  kept for ~/old/place/grp, which is gone" '&&' \
-  has "  ~/git/o/grp has its name" '&&' hasre '^  → merge it into '
+  has "  ~/git/o/grp has its name" '&&' hasre '^  → group doctor --fix --merge-claude '
 check "text: a blank line between findings, and a count by kind at the end" \
   [ "$(grep -c '^$' <<<"$out")" -eq 3 ] '&&' [ "$(tail -n 1 <<<"$out")" = "3 findings: 1 claude, 2 layout" ]
 piped=$(group doctor)
