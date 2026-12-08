@@ -300,6 +300,118 @@ check "new --adopt inside a group: a local-only member of it, with its own clone
 out=$(group new "$G0/a" 2>&1)
 check "new: a repository that is not a group is refused" [ $? -eq 1 ] '&&' hasre "is a repository that is not a group"
 
+# --- a folder made a group over clones its parent holds as members: the author's
+# `projects/forester` (2026-12-08). `move` into a folder inside a group records
+# the clone in that group at fol/fa; `new --adopt fol` then used to leave each
+# clone with two parents, and `publish` stopped at git submodule add AFTER it had
+# created the GitHub repository. Now the clones go to the new group, the parent
+# lets them go, and publish works.
+PR=$G0/proj
+group new "$PR" >/dev/null
+for n in fa fb fc fd; do
+  remote "$n"
+  git clone -q "$R/$n.git" "$G0/$n"
+done
+git -C "$G0/fa" worktree add -q -b fawb "$G0/fa-wb"
+mkdir -p "$PR/fol"
+group move "$G0/fa" "$PR/fol/fa" >/dev/null
+group move "$G0/fb" "$PR/fol/fb" >/dev/null
+check "adopt over held: (setup) the parent records both at fol/..., the worktree beside fa" [ "$(gm "$PR" 'submodule.fol/fa.path')" = fol/fa ] '&&' \
+  in_index "$PR" fol/fb '&&' [ -f "$PR/fol/fa-wb/.git" ] '&&' grep -qx "/fol/fa-wb/" "$PR/.git/info/exclude"
+pn=$(count "$PR")
+out=$(group new -n --adopt "$PR/fol")
+check "adopt over held -n: says it, does nothing" [ $? -eq 0 ] '&&' hasre "^would add fa as a member, in place, and take it out of .*proj" '&&' \
+  [ ! -e "$PR/fol/.git" ] '&&' [ "$(count "$PR")" = "$pn" ] '&&' clean "$PR" '&&' in_index "$PR" fol/fa
+out=$(group new --adopt "$PR/fol" 2>&1)
+check "adopt over held: exit 0, the folder a group of both, a local-only member of the parent" [ $? -eq 0 ] '&&' \
+  [ "$(gm "$PR/fol" submodule.fa.url)" = "$R/fa.git" ] '&&' [ "$(gm "$PR/fol" submodule.fb.url)" = "$R/fb.git" ] '&&' \
+  [ "$(gm "$PR" local.fol.path)" = fol ]
+check "adopt over held: the parent no longer records them: index, .gitmodules, git's own copy" not in_index "$PR" fol/fa '&&' not in_index "$PR" fol/fb '&&' \
+  [ -z "$(gm "$PR" 'submodule.fol/fa.path')" ] '&&' [ -z "$(gm "$PR" 'submodule.fol/fb.path')" ] '&&' \
+  [ -z "$(git -C "$PR" config --get 'submodule.fol/fa.active')" ] '&&' [ -z "$(git -C "$PR" ls-files -- fol/)" ]
+check "adopt over held: one commit per clone in the parent, of those paths alone, and the parent is clean" \
+  [ "$(count "$PR")" = $((pn + 3)) ] '&&' [ "$(subject "$PR")" = "chore(group): fol/fb is in the group fol now" ] '&&' \
+  [ "$(touched "$PR")" = ".gitmodules,fol/fb" ] '&&' clean "$PR"
+check "adopt over held: the clones and the worktree are untouched, the old exclude line gone" [ -d "$PR/fol/fa/.git" ] '&&' [ -d "$PR/fol/fb/.git" ] '&&' \
+  [ "$(git -C "$PR/fol/fa-wb" symbolic-ref --short HEAD)" = fawb ] '&&' not grep -qx "/fol/fa-wb/" "$PR/.git/info/exclude" '&&' \
+  grep -qx "/fa-wb/" "$PR/fol/.git/info/exclude" '&&' [ "$(git -C "$PR/fol/fa" rev-parse --show-superproject-working-tree)" = "$PR/fol" ]
+out=$(group doctor --only parents --color=never 2>&1)
+check "adopt over held: doctor sees no clone with two parents" [ $? -eq 0 ] '&&' has "nothing out of place"
+out=$(group publish -n "$PR/fol" 2>&1)
+check "adopt over held: publish -n is fine now" [ $? -eq 0 ] '&&' hasre "^would create the GitHub repository o/fol"
+out=$(group publish "$PR/fol" 2>&1)
+check "adopt over held: publish works, the folder a member of its parent (the original failure)" [ $? -eq 0 ] '&&' \
+  [ "$(gm "$PR" submodule.fol.url)" = "$R/fol.git" ] '&&' [ -z "$(gm "$PR" local.fol.path)" ] '&&' \
+  [ "$(git -C "$PR" ls-files --stage -- fol | awk '{ print $1 }')" = 160000 ] '&&' clean "$PR" '&&' not hasre "already exists in the index"
+# The old route's end state, made by hand: `old` a group holding fc and a
+# local-only member of the parent, which still holds fc at old/fc. Publish
+# refuses BEFORE it creates anything on GitHub, and says the way, which works.
+mkdir -p "$PR/old"
+group move "$G0/fc" "$PR/old/fc" >/dev/null
+git -C "$PR/old" init -q -b main
+git -C "$PR/old" submodule add -q "$R/fc.git" fc 2>/dev/null
+git -C "$PR/old" config -f .gitmodules submodule.fc.ignore all
+git -C "$PR/old" config -f .gitmodules submodule.fc.update none
+git -C "$PR/old" add -A
+git -C "$PR/old" commit -q -m start
+git -C "$PR" config -f .gitmodules local.old.path old
+printf '/old/\n' >>"$PR/.gitignore"
+git -C "$PR" add .gitmodules .gitignore
+git -C "$PR" commit -q -m "by hand: old is a local-only member"
+: >"$root/gh.log"
+out=$(group publish -n "$PR/old" 2>&1)
+check "publish -n: the parent holds a path below it, refused, the way said" [ $? -eq 1 ] '&&' hasre "records 1 path below old in its index \(old/fc\)" '&&' \
+  hasre "group -C .*/proj/old add .*/proj/old/fc"
+out=$(group publish "$PR/old" 2>&1)
+check "publish: refused before anything is created" [ $? -eq 1 ] '&&' [ ! -s "$root/gh.log" ] '&&' [ ! -e "$R/old.git" ] '&&' \
+  [ -z "$(git -C "$PR/old" config --get remote.origin.url)" ] '&&' [ -z "$(gm "$PR" submodule.old.url)" ]
+out=$(group doctor --only parents --color=never 2>&1)
+check "doctor: a clone two groups record, said, with the command that lets the parent go" [ $? -eq 1 ] '&&' hasre "^parents  /.*/proj/old/fc$" '&&' \
+  hasre "/proj holds it as old/fc" '&&' hasre "/proj/old holds it as fc" '&&' hasre "→ group -C .*/proj/old add .*/proj/old/fc"
+out=$(group -C "$PR/old" add "$PR/old/fc" 2>&1)
+check "add: a clone a group above holds is let go by it, whatever the order" [ $? -eq 0 ] '&&' not in_index "$PR" old/fc '&&' \
+  [ -z "$(gm "$PR" 'submodule.old/fc.path')" ] '&&' [ "$(subject "$PR")" = "chore(group): old/fc is in the group old now" ] '&&' clean "$PR" '&&' \
+  [ "$(gm "$PR/old" submodule.fc.url)" = "$R/fc.git" ]
+n=$(count "$PR")
+out=$(group -C "$PR/old" add "$PR/old/fc" 2>&1)
+check "add: again, nothing more to do" [ $? -eq 0 ] '&&' has "fc: a member already, kept like a clone" '&&' [ "$(count "$PR")" = "$n" ]
+out=$(group publish "$PR/old" 2>&1)
+check "publish: then it works" [ $? -eq 0 ] '&&' [ "$(gm "$PR" submodule.old.url)" = "$R/old.git" ] '&&' clean "$PR"
+# A parent with something staged is not asked to commit it along.
+mkdir -p "$PR/stg"
+group move "$G0/fd" "$PR/stg/fd" >/dev/null
+echo staged >"$PR/stg-note"
+git -C "$PR" add stg-note
+pn=$(count "$PR")
+out=$(group new --adopt "$PR/stg" 2>&1)
+check "adopt over held: a parent with staged changes is refused, before the group is made" [ $? -eq 1 ] '&&' hasre "staged changes" '&&' \
+  [ ! -e "$PR/stg/.git" ] '&&' [ "$(count "$PR")" = "$pn" ] '&&' in_index "$PR" stg/fd
+git -C "$PR" reset -q -- stg-note
+rm -f "$PR/stg-note"
+# What the parent holds deeper down is said first: innermost first.
+mkdir -p "$PR/deeper/sub"
+git clone -q "$R/fa.git" "$G0/fe"
+group move "$G0/fe" "$PR/deeper/sub/fe" >/dev/null
+out=$(group new --adopt "$PR/deeper" 2>&1)
+check "adopt over held: an entry deeper down: innermost first, nothing made" [ $? -eq 1 ] '&&' hasre "holds deeper/sub/fe, below deeper: make deeper/sub a group first" '&&' \
+  [ ! -e "$PR/deeper/.git" ]
+out=$(group new --adopt "$PR/deeper/sub" 2>&1)
+check "adopt over held: ...which takes it over" [ $? -eq 0 ] '&&' [ "$(gm "$PR/deeper/sub" submodule.fe.url)" = "$R/fa.git" ] '&&' not in_index "$PR" deeper/sub/fe '&&' \
+  [ "$(gm "$PR" local.deeper/sub.path)" = deeper/sub ]
+out=$(group new --adopt "$PR/deeper" 2>&1)
+check "adopt over held: ...then the folder above takes that group over, as a local-only member" [ $? -eq 0 ] '&&' [ "$(gm "$PR/deeper" local.sub.path)" = sub ] '&&' \
+  [ -z "$(gm "$PR" local.deeper/sub.path)" ] '&&' [ "$(gm "$PR" local.deeper.path)" = deeper ] '&&' clean "$PR"
+# A destination in no group is said: a plain move, and repos will not list it.
+export GROUP_REPOS_ROOT=$root/git
+mkdir -p "$G0/loose"
+git clone -q "$R/w.git" "$G0/lw"
+out=$(group move "$G0/lw" "$G0/loose/lw")
+check "move: into a folder that is no group says so, and the way" [ $? -eq 0 ] '&&' [ -d "$G0/loose/lw/.git" ] '&&' \
+  hasre "^note: .*/o/loose/lw is in no group, so this was a plain move" '&&' hasre "repos" '&&' hasre "group new --adopt .*/o/loose"
+out=$(group move "$G0/loose/lw" "$G0/lw")
+check "move: out to owner/name under the repos root is quiet (repos lists it)" [ $? -eq 0 ] '&&' not hasre "^note: "
+unset GROUP_REPOS_ROOT
+
 # --- the slips of a first real use: a folder for a group, a name for a url, a
 # destination holding only empty folders, and store keys that are paths
 mkdir -p "$G/folder"

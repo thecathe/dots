@@ -159,6 +159,33 @@ out=$(group doctor --only members)
 check "member: its path holds another repository" has "member  ~/git/o/grp/m" '&&' has "  the group records remotes/m here, and remotes/other is here"
 git -C "$G/grp/m" remote set-url origin "$R/m.git"
 
+# --- parents: a clone two groups record. `outer` holds x at sub/x and sub as a
+# local-only member; sub, made a group over it, holds x as well (what
+# `new --adopt sub` used to leave behind). `add` in sub makes outer let it go.
+git init -q -b main "$G/outer"
+git -C "$G/outer" submodule add -q "$R/other.git" sub/x 2>/dev/null
+git -C "$G/outer" config -f .gitmodules submodule.sub/x.ignore all
+git -C "$G/outer" config -f .gitmodules submodule.sub/x.update none
+git -C "$G/outer" config -f .gitmodules local.sub.path sub
+printf '/sub/\n' >"$G/outer/.gitignore"
+git -C "$G/outer" add -A
+git -C "$G/outer" commit -q -m outer
+git init -q -b main "$G/outer/sub"
+git -C "$G/outer/sub" submodule add -q "$R/other.git" x 2>/dev/null
+git -C "$G/outer/sub" config -f .gitmodules submodule.x.ignore all
+git -C "$G/outer/sub" config -f .gitmodules submodule.x.update none
+git -C "$G/outer/sub" add -A
+git -C "$G/outer/sub" commit -q -m sub
+json=$(group doctor --json --only parents)
+out=$(jq -r '.findings[] | "\(.kind)|\(.place)|\(.what)|\(.hint)"' <<<"$json")
+check "parents: a clone two groups record, both said, the inner one's add as the way" [ "$(kinds)" = parents ] '&&' \
+  has "parents|~/git/o/outer/sub/x|~/git/o/outer holds it as sub/x; ~/git/o/outer/sub holds it as x|group -C ~/git/o/outer/sub add ~/git/o/outer/sub/x"
+group -C "$G/outer/sub" add "$G/outer/sub/x" >/dev/null
+out=$(group doctor --only parents)
+check "parents: after that add, nothing, and outer's index no longer holds x" [ $? -eq 0 ] '&&' has "nothing out of place" '&&' \
+  [ -z "$(git -C "$G/outer" ls-files -- sub/)" ] '&&' [ -z "$(git -C "$G/outer" status --porcelain)" ]
+rm -rf "$G/outer"
+
 # --- this host's own record names a place the group has left.
 group -C "$G/grp" record >/dev/null
 check "store: record writes this host's places" [ "$(git config -f "$store/lap/groups.conf" --get group.remotes/grp.path)" = git/o/grp ]
