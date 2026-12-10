@@ -10,11 +10,15 @@
 # through `repos` (built from the same tree), references included.
 #
 # group-doctor: `group doctor` under a throwaway $HOME, with two hosts in the
-# store, Claude Code folders, mention files and a registry.
+# store (a group one of them names otherwise: renamed), Claude Code folders,
+# mention files, the prose of dots.group.prose (what is history by a page's
+# structure, what is not), the `rebuild` aliases and a registry. `group-tree`
+# also holds what `move` says of prose and of a `rebuild` alias.
 #
 # group-rewrite: what `group move` and `group doctor --fix` rewrite in the
 # directories of dots.group.rewrite (a workspaces repository: VS Code
-# workspaces, their manifest, the nvim session tree) under a throwaway $HOME.
+# workspaces, their manifest, the nvim session tree) under a throwaway $HOME,
+# and the manifest url that follows a repository renamed.
 #
 # group-claude: what they do with Claude Code's project folders (rename, merge,
 # the open-session check, against real processes) under a throwaway $HOME and a
