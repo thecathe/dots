@@ -174,8 +174,9 @@ What is history is decided by the page's structure, never by a marker put in it:
 - a line with a date before the place on it ("on 2026-11-25 the user said ...");
 - a line that says `group doctor: ignore`, for the history this does not see.
 
-A `#` line inside a code fence is not a heading, and front matter is read like any other lines. Read on the author's
-devlog and memory notes, 79 lines naming a place that is gone came down to 17 that are meant to be true now.
+A `#` line inside a code fence is not a heading, and front matter is read like any other lines. On the author's devlog and
+memory notes (2026-12-10), the `mentions` scan found 79 things (finished worktrees, repos IDs, removed repositories,
+history); `--prose` found 17 lines that are meant to be true now.
 
 `move` counts, for the place it left, the pages of `dots.group.prose` that still name it (by line: how many are current-state
 text, how many dated history) and lists the current-state lines. It also reads the `rebuild` aliases from the shell file
