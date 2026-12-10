@@ -2212,6 +2212,7 @@ sub_place() {
     o=${spellings[0]} n=${spellings[1]}
     spellings=("${spellings[@]:2}")
     e=$(place_re "$o")
+    # shellcheck disable=SC2001 # `&` in a ${//} replacement means the match in bash 5.2: sed is the same everywhere
     n=$(sed 's/[\\&#]/\\&/g' <<<"$n")
     args+=(-e "s#${e}#\\1${n}\\3#g")
   done
