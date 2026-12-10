@@ -319,7 +319,7 @@ export GROUP_MENTIONS=""
 # cloned elsewhere under the same name (m is at ~/git/o/grp/m), in text meant to be true
 # now. What is history by the page's structure is left alone.
 pr=$root/prose
-mkdir -p "$pr/dir" "$pr/notes/a/memory" "$pr/notes/b/memory"
+mkdir -p "$pr/dir" "$pr/my notes/a/memory" "$pr/my notes/b/memory"
 printf 'The clone of m is at `~/git/o/m`, as the first page of a project says.\n' >"$pr/dir/index.md"
 cat >"$pr/dir/page.md" <<'EOF'
 # Page
@@ -355,16 +355,16 @@ After the fence, said to be history: `~/git/o/m`. <!-- group doctor: ignore -->
 Two spellings of one place: ~/git/o/m and `$HOME/git/o/m`.
 EOF
 printf 'a script, not text: ~/git/o/m\n' >"$pr/dir/run.sh"
-printf -- '---\nname: x\n# a yaml comment 2026-12-01\ndescription: the clone is at ~/git/o/m\n---\nBody.\n' >"$pr/notes/a/memory/x.md"
-printf 'In another memory folder: ~/git/o/m.\n' >"$pr/notes/b/memory/index.md"
-export GROUP_PROSE="$pr/dir"$'\n'"$pr/notes/*/memory"
+printf -- '---\nname: x\n# a yaml comment 2026-12-01\ndescription: the clone is at ~/git/o/m\n---\nBody.\n' >"$pr/my notes/a/memory/x.md"
+printf 'In another memory folder: ~/git/o/m.\n' >"$pr/my notes/b/memory/index.md"
+export GROUP_PROSE="$pr/dir"$'\n'"$pr/my notes/*/memory"
 json=$(group doctor --json)
 check "prose: not read unless asked" [ "$(jq '[.findings[].kind] | index("prose")' <<<"$json")" = null ]
 json=$(group doctor --json --only prose)
 out=$(jq -r '.findings[] | "\(.kind)|\(.place)|\(.what)|\(.hint)"' <<<"$json")
 places=$(jq -r '.findings[].place' <<<"$json" | sed "s#^$pr/##" | paste -sd' ' -)
 check "prose: only text meant to be true now, index pages first" \
-  [ "$places" = "dir/index.md:1 notes/b/memory/index.md:1 dir/page.md:3 dir/page.md:19 dir/page.md:21 dir/page.md:23 dir/page.md:27 dir/page.md:31 notes/a/memory/x.md:4" ]
+  [ "$places" = "dir/index.md:1 my notes/b/memory/index.md:1 dir/page.md:3 dir/page.md:19 dir/page.md:21 dir/page.md:23 dir/page.md:27 dir/page.md:31 my notes/a/memory/x.md:4" ]
 check "prose: the place that is gone, and the clone that has its name" \
   has "prose|$pr/dir/index.md:1|~/git/o/m does not exist; ~/git/o/grp/m has its name|null"
 check "prose: a history by its structure is skipped: a dated heading, what is under it, a dated item and what carries on from it" \
