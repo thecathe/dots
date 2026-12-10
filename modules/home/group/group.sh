@@ -2083,6 +2083,16 @@ AWK
 # structure, or say `group doctor: ignore`, one per line.
 prose_history() { awk -v date="$date_re" "$prose_awk" "$1"; }
 
+# glob_names PATTERN: what PATTERN expands to, one per line (nothing when it
+# matches nothing). Not `compgen -G`: Nix's bash has no readline, so no compgen.
+# An empty IFS keeps a name with a space whole. Run in a subshell (the caller's
+# `<(...)`), so that nullglob does not stay on.
+glob_names() {
+  local m IFS=
+  shopt -s nullglob
+  # shellcheck disable=SC2086 # the pattern is expanded on purpose
+  for m in $1; do printf '%s\n' "$m"; done
+}
 # place_files PLACES: the files in PLACES, one per line: an entry is a file, or a
 # directory (its tracked files, or all of them outside .git when it is no
 # repository); a `*` in an entry is expanded.
@@ -2091,7 +2101,7 @@ place_files() {
   while IFS= read -r g; do
     [ -n "$g" ] || continue
     case $g in
-      *[*?[]*) mapfile -t exp < <(compgen -G "$g" | LC_ALL=C sort) ;;
+      *[*?[]*) mapfile -t exp < <(glob_names "$g" | LC_ALL=C sort) ;;
       *) exp=("$g") ;;
     esac
     for m in "${exp[@]}"; do
