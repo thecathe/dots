@@ -2813,7 +2813,8 @@ claude_carry() {
     return 1
   fi
   if [ "$claude_merge" = false ]; then
-    blk_no "left as it is: $(tilde "$to") exists already; --merge-claude merges it into that folder"
+    blk_no "left as it is: $(tilde "$to") exists already: a session was started at the new place, so it has a folder of its own"
+    blk_do "group doctor --fix --merge-claude merges this one into it (with -n it says first what would move)"
     return 1
   fi
   clash=$(claude_clashes "$from" "$to")
@@ -3490,7 +3491,7 @@ doctor_claude() {
       [ "$f" != "$to" ] || continue
       if [ "$np_exact" = true ]; then what+="; $(tilde "$np_new") has its name"; else what+="; $(tilde "$np_new") is its place now"; fi
       if [ -e "$to" ]; then
-        hint="group doctor --fix --merge-claude (merges it into $(tilde "$to"), that folder exists already)"
+        hint="group doctor --fix --merge-claude (a session was started at the new place, so $(tilde "$to") exists already: this merges the old folder into it; with -n it says first what would move)"
       else
         hint="group doctor --fix (renames it to $(tilde "$to"))"
       fi

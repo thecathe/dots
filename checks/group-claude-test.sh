@@ -214,7 +214,8 @@ before=$(snap)
 out=$(group move "$O/gamma" "$M/gamma" 2>&1)
 code=$?
 check "merge: without the flag the folder is left, said, exit 1; the repository moved" [ "$code" -eq 1 ] '&&' [ -d "$M/gamma/.git" ] '&&' [ "$(snap)" = "$before" ] '&&' \
-  hasre "^  ✗ left as it is: ~/.claude/projects/$(pn "$M/gamma") exists already; --merge-claude merges it into that folder\$" '&&' hasre '^the move itself is done'
+  hasre "^  ✗ left as it is: ~/.claude/projects/$(pn "$M/gamma") exists already: a session was started at the new place, so it has a folder of its own\$" '&&' \
+  hasre '^  → group doctor --fix --merge-claude merges this one into it \(with -n it says first what would move\)$' '&&' hasre '^the move itself is done'
 out=$(group doctor --fix 2>&1)
 check "merge: doctor --fix leaves it too, and the report still has the finding" [ "$(snap)" = "$before" ] '&&' hasre "^claude  ~/.claude/projects/$(pn "$O/gamma")\$" '&&' hasf 'group doctor --fix --merge-claude'
 out=$(group doctor --fix -n --merge-claude --only claude 2>&1)
@@ -410,7 +411,7 @@ rm -f "$CL"/sessions/*.json
 mkmerge "$O/psi" "$H/psi"
 byhand psi
 out=$(group doctor --fix --only claude 2>&1)
-check "fix: a folder at the new place already is left without --merge-claude" [ -f "$(proj "$O/psi")/s-old.jsonl" ] '&&' hasre '^  ✗ left as it is: .* exists already; --merge-claude merges it into that folder$'
+check "fix: a folder at the new place already is left without --merge-claude" [ -f "$(proj "$O/psi")/s-old.jsonl" ] '&&' hasre '^  ✗ left as it is: .* exists already: a session was started at the new place, so it has a folder of its own$' '&&' hasre '^  → group doctor --fix --merge-claude merges this one into it '
 
 # --- usage.
 out=$(group doctor --merge-claude 2>&1)
