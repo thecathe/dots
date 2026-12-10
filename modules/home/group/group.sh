@@ -47,7 +47,10 @@
 #                                        sessions) are rewritten to the new place, one commit;
 #                                        its Claude Code folders (memory and sessions) are
 #                                        renamed, refused while a session is open there
-#                                        (--no-claude, --merge-claude, --sessions-closed)
+#                                        (--no-claude, --merge-claude, --sessions-closed); the
+#                                        pages in `dots.group.prose` that still name the old
+#                                        place are counted, and a `rebuild` alias that names it
+#                                        is said, with the command to type by hand once
 #   group rename [DIR] NAME              its GitHub repository renamed (same owner), and the
 #                                        origin, the group's .gitmodules and the store following
 #
@@ -56,14 +59,16 @@
 #                                        references point at, and the groups that hold those
 #
 # Checking, read-only (see "doctor" further down):
-#   group doctor [--json] [--only KIND,...] [--color=auto|always|never]
+#   group doctor [--json] [--prose] [--only KIND,...] [--color=auto|always|never]
 #                                        what no longer matches the places repositories are in:
 #                                        another host's layout, members moved by hand, Claude
-#                                        Code's folders, the `mentions` files, the registry
+#                                        Code's folders, the `mentions` files, the registry; with
+#                                        --prose, the text in the `prose` places too (current-state
+#                                        text that names a place a repository has left)
 #   group doctor --fix [-n]              mends what it can, then reports what is left: the places
-#                                        in the `rewrite` directories and the Claude Code folders,
-#                                        for repositories moved by hand (-n: only says what it
-#                                        would do, and reports nothing)
+#                                        and the urls in the `rewrite` directories and the Claude
+#                                        Code folders, for repositories moved or renamed by hand
+#                                        (-n: only says what it would do, and reports nothing)
 #
 # The store (GROUP_STORE, `dots.group.store`) is a directory, in practice a
 # private repository (the hosts flake, whose Nix never reads the file), that
@@ -145,6 +150,12 @@ publish_prefix=${GROUP_PUBLISH_PREFIX-${GROUP_DEFAULT_PUBLISH_PREFIX:-}}
 # `move` and `doctor --fix` (`dots.group.rewrite`, one per line; see "rewriting
 # what is keyed by place"). GROUP_REWRITE= in the environment switches it off.
 rewrite_places=${GROUP_REWRITE-${GROUP_DEFAULT_REWRITE:-}}
+# The prose `doctor --prose` reads, and `move` counts the pages of that still name
+# the old place (`dots.group.prose`, one per line: files and directories, a `*`
+# in an entry expanded; see "prose"). GROUP_PROSE= in the environment switches it
+# off. `zshrc` is where the `rebuild` helper's baked command is read from.
+prose_places=${GROUP_PROSE-${GROUP_DEFAULT_PROSE:-}}
+zshrc=${GROUP_ZSHRC:-${ZDOTDIR:-$HOME}/.zshrc}
 # Claude Code's directory: `projects/<path, every character but a letter or a
 # digit as ->/` holds a project's memory and sessions, `sessions/<pid>.json` is
 # the registry of the sessions running. `move` and `doctor --fix` carry a
@@ -175,8 +186,9 @@ usage: group [-C DIR] [status] [-r] [-a] [--json] the group's members, with -r t
                                                keyed by its place and its Claude Code folder follow
        group [-C DIR] rename [-n] [DIR] NAME   rename its GitHub repository; origin, .gitmodules, store follow
        group [-C DIR] push|pull|fetch [-n]     the whole group, its references and what holds them
-       group doctor [--json] [--only KIND,...] [--color=WHEN]  what no longer matches where repositories
-                                               are (read-only); WHEN is auto (a terminal, no NO_COLOR), always, never
+       group doctor [--json] [--prose] [--only KIND,...] [--color=WHEN]  what no longer matches where
+                                               repositories are (read-only); --prose also reads the text in
+                                               dots.group.prose; WHEN is auto (a terminal, no NO_COLOR), always, never
        group doctor --fix [-n] [--no-claude] [--merge-claude] [--sessions-closed]
                                                mend what repositories moved by hand left behind: the places in
                                                the dots.group.rewrite directories, and their Claude Code
@@ -957,9 +969,17 @@ sync_cmd() {
 # its section, with where the group lives (`path`; a group with nothing selected
 # keeps that alone). Says each name.
 record_group() {
-  local gd=$1 rec=$2 key name path f
+  local gd=$1 rec=$2 key name path f s
   f=$(store_path)
   key=$(group_key "$gd")
+  # A section of this file with another key and this group's place is the group
+  # under a name it had (renamed elsewhere and followed here, or published since):
+  # one place holds one repository, so that section goes.
+  while IFS= read -r s; do
+    [ "$s" != "$key" ] || continue
+    [ "$(git config -f "$f" --get "group.$s.path" 2>/dev/null)" = "${gd#"$HOME"/}" ] || continue
+    git config -f "$f" --remove-section "group.$s" && echo "$key: replaces the section $s (the same place)"
+  done < <(store_sections "$f")
   git config -f "$f" --remove-section "group.$key" 2>/dev/null
   git config -f "$f" "group.$key.path" "${gd#"$HOME"/}"
   while IFS=$'\t' read -r name path; do
@@ -1989,6 +2009,231 @@ mentions() {
   fi
 }
 
+# --- prose: text that names places (`dots.group.prose`) --------------------------
+#
+# The devlog and Claude Code's memory notes are written about repositories, and
+# name where they are (`~/Documents/git/thecathe/epi`). Most of that is history:
+# what was true when it was written. `doctor --prose` reports only text meant to
+# be true now, and only a path under the repos root whose repository is gone from
+# there and cloned elsewhere under the same name (a worktree that is finished, a
+# GitHub name, a file a repository no longer has are not drift). Nothing in prose
+# is ever rewritten: it is read by a person.
+#
+# What is history is decided by the page's structure, never by a marker put in it:
+#  - a heading with a date in it (2026-12-03), and what is under it up to the next
+#    heading of the same or a higher level;
+#  - a paragraph, list item or table row whose first words are a date;
+#  - a line with a date before the place on it ("on 2026-11-25 the user said ...");
+#  - a line that says `group doctor: ignore`.
+# A heading inside a code fence is not one. Front matter is read like any lines.
+date_re='(^|[^0-9])20[0-9][0-9]-[01][0-9]-[0-3][0-9]($|[^0-9])'
+dated_text() { [[ $1 =~ $date_re ]]; } # dated_text TEXT: TEXT has a date in it
+# dated_before TEXT PLACE...: TEXT has a date before the first of the places.
+dated_before() {
+  local t=$1 p pre best=$1
+  shift
+  for p in "$@"; do
+    case $t in
+      *"$p"*)
+        pre=${t%%"$p"*}
+        [ "${#pre}" -ge "${#best}" ] || best=$pre
+        ;;
+    esac
+  done
+  dated_text "$best"
+}
+prose_awk=$(
+  cat <<'AWK'
+# lead(s): s without what a list item, a quote, a table row or emphasis puts first
+function lead(s) {
+  sub(/^[][ \t>|*_+(-]*/, "", s)
+  sub(/^[0-9]+[.)][ \t]+/, "", s)
+  sub(/^[][*_(]+/, "", s)
+  return s
+}
+{
+  line = $0
+  if (NR == 1 && line == "---") { fm = 1; next }
+  if (fm) { if (line == "---") fm = 0; next }
+  if (line ~ /^[ \t]*(```|~~~)/) {
+    fence = !fence
+    par = 0
+    if (hist) print NR
+    next
+  }
+  if (!fence && line ~ /^#+[ \t]/) {
+    match(line, /^#+/)
+    lvl = RLENGTH
+    if (hist && lvl <= histlvl) hist = 0
+    if (!hist && line ~ date) { hist = 1; histlvl = lvl }
+    par = 0
+    if (hist) print NR
+    next
+  }
+  if (line ~ /^[ \t]*$/) { par = 0; if (hist) print NR; next }
+  if (!fence) {
+    if (line ~ /^([-*+]|[0-9]+[.)])[ \t]/ || line ~ /^[ \t]*\|/) par = 0
+    if (!par && lead(line) ~ /^20[0-9][0-9]-[01][0-9]-[0-3][0-9]/) par = 1
+  }
+  if (hist || par || index(line, "group doctor: ignore")) print NR
+}
+AWK
+)
+# prose_history FILE: the numbers of the lines of FILE that are history by their
+# structure, or say `group doctor: ignore`, one per line.
+prose_history() { awk -v date="$date_re" "$prose_awk" "$1"; }
+
+# place_files PLACES: the files in PLACES, one per line: an entry is a file, or a
+# directory (its tracked files, or all of them outside .git when it is no
+# repository); a `*` in an entry is expanded.
+place_files() {
+  local g m f exp=()
+  while IFS= read -r g; do
+    [ -n "$g" ] || continue
+    case $g in
+      *[*?[]*) mapfile -t exp < <(compgen -G "$g" | LC_ALL=C sort) ;;
+      *) exp=("$g") ;;
+    esac
+    for m in "${exp[@]}"; do
+      if [ -f "$m" ]; then
+        printf '%s\n' "$m"
+      elif [ -d "$m" ]; then
+        if [ -e "$m/.git" ]; then
+          git -C "$m" ls-files -z | while IFS= read -r -d '' f; do [ -f "$m/$f" ] && printf '%s\n' "$m/$f"; done
+        else
+          find "$m" -name .git -prune -o -type f -print | LC_ALL=C sort
+        fi
+      fi
+    done
+  done <<<"$1"
+}
+mention_files() { place_files "$mention_places"; }
+# prose_files: the Markdown and text files of the prose places, the `index.md`
+# pages (what is said of a project at its start) first.
+prose_files() {
+  place_files "$prose_places" | grep -E '[.](md|markdown|txt)$' | awk '!seen[$0]++' |
+    awk '{ print (($0 ~ /\/index[.]md$/) ? 0 : 1) "\t" $0 }' | sort -s -t $'\t' -k1,1n | cut -f2-
+}
+
+# place_re SPELLING...: an ERE for any of them, with no [A-Za-z0-9_.-] on either side.
+place_re() {
+  local alt
+  alt=$(printf '%s\n' "$@" | sed 's/[][\.*^$+?(){}|]/\\&/g' | paste -sd'|' -)
+  printf '%s' "(^|[^A-Za-z0-9_.-])($alt)(\$|[^A-Za-z0-9_.-])"
+}
+# place_spellings OLD: how a text names the place OLD: whole, from ~, and as
+# $HOME/... or ${HOME}/... (one per line).
+# shellcheck disable=SC2016 # the spellings are literal
+place_spellings() {
+  printf '%s\n' "$1" "$(tilde "$1")"
+  case $1 in "$HOME"/*) printf '%s\n' "\$HOME/${1#"$HOME"/}" "\${HOME}/${1#"$HOME"/}" ;; esac
+}
+# nn N ONE MANY: "N ONE" or "N MANY".
+nn() { if [ "$1" -eq 1 ]; then printf '%s %s' "$1" "$2"; else printf '%s %s' "$1" "$3"; fi; }
+
+# prose_after_move OLD: after `move`, how many pages of the prose places still
+# name OLD (in any of its spellings), and which lines are current-state text:
+# those are the ones `doctor --prose` will list.
+prose_after_move() {
+  local old=$1 file line text re pages=0 nc=0 nd=0 i
+  local cur=() spell=()
+  [ -n "$prose_places" ] || return 0
+  mapfile -t spell < <(place_spellings "$old")
+  re=$(place_re "${spell[@]}")
+  while IFS= read -r file; do
+    grep -qE -- "$re" "$file" 2>/dev/null || continue
+    pages=$((pages + 1))
+    local -A hist=()
+    while IFS= read -r line; do hist[$line]=1; done < <(prose_history "$file")
+    while IFS=: read -r line text; do
+      if [ -n "${hist[$line]:-}" ] || dated_before "$text" "${spell[@]}"; then
+        nd=$((nd + 1))
+      else
+        nc=$((nc + 1))
+        cur+=("$(tilde "$file"):$line")
+      fi
+    done < <(grep -nE -- "$re" "$file")
+  done < <(prose_files)
+  [ "$pages" -gt 0 ] || return 0
+  blk_head prose "$old"
+  blk_line "named by $(nn "$pages" page pages): $(nn "$nc" line lines) in current-state text, $nd in dated history"
+  for i in "${!cur[@]}"; do
+    [ "$i" -lt 10 ] || {
+      blk_line "  ... and $((nc - 10)) more"
+      break
+    }
+    blk_line "  ${cur[i]}"
+  done
+  blk_do "group doctor --prose lists what names a place that is gone (nothing in prose is rewritten)"
+}
+
+# --- the `rebuild` helper: a snapshot ---------------------------------------------
+#
+# `dots.rebuild` writes the `rebuild` aliases at each switch, with the paths of
+# the checkouts it builds from baked into the command. A repository that moves
+# leaves the alias of the generation in use naming the old place, and it can only
+# be mended by the switch it is needed for: the first rebuild after a move has to
+# be typed by hand, with the new place. The aliases are read from the shell file
+# home-manager makes (GROUP_ZSHRC, else ~/.zshrc).
+rebuild_awk=$(
+  cat <<'AWK'
+/^alias -- rebuild[A-Za-z0-9_-]*='/ {
+  name = $0
+  sub(/^alias -- /, "", name)
+  sub(/=.*/, "", name)
+  body = $0
+  sub(/^alias -- [^=]*='/, "", body)
+  sub(/'$/, "", body)
+  sub(/;$/, "", body)
+  print name "\t" body
+}
+AWK
+)
+# rebuild_aliases: "NAME<TAB>COMMAND" for each rebuild* alias in the shell file, the
+# command being the alias's first line (what is typed by hand).
+rebuild_aliases() {
+  [ -r "$zshrc" ] || return 0
+  awk "$rebuild_awk" "$zshrc"
+}
+# sub_place OLD NEW: stdin with OLD (whole, or as $HOME/... or ${HOME}/...) named
+# as NEW instead.
+sub_place() {
+  local old=$1 new=$2 spellings=() o n e
+  spellings=("$old" "$new")
+  case $old in
+    "$HOME"/*)
+      case $new in
+        "$HOME"/*) spellings+=("\$HOME/${old#"$HOME"/}" "\$HOME/${new#"$HOME"/}" "\${HOME}/${old#"$HOME"/}" "\${HOME}/${new#"$HOME"/}") ;;
+      esac
+      ;;
+  esac
+  local args=()
+  while [ ${#spellings[@]} -gt 0 ]; do
+    o=${spellings[0]} n=${spellings[1]}
+    spellings=("${spellings[@]:2}")
+    e=$(place_re "$o")
+    n=$(sed 's/[\\&#]/\\&/g' <<<"$n")
+    args+=(-e "s#${e}#\\1${n}\\3#g")
+  done
+  sed -E "${args[@]}"
+}
+# rebuild_after_move OLD NEW: after `move`, a rebuild alias that names the old
+# place is said, with the command to type by hand once, the new place in it.
+rebuild_after_move() {
+  local old=$1 new=$2 name body re spell=()
+  mapfile -t spell < <(place_spellings "$old")
+  re=$(place_re "${spell[@]:0:1}" "${spell[@]:2}")
+  while IFS=$'\t' read -r name body; do
+    [ -n "$name" ] || continue
+    grep -qE -- "$re" <<<"$body" || continue
+    blk_head rebuild "$zshrc"
+    blk_line "the alias $name names $(tilde "$old")"
+    blk_line "it is made at each switch, so the first rebuild after this move cannot find its way"
+    blk_do "type this by hand once, with the new place:"
+    printf '    %s\n' "$(sub_place "$old" "$new" <<<"$body")"
+  done < <(rebuild_aliases)
+}
+
 # --- rewriting what is keyed by place (`dots.group.rewrite`) --------------------
 #
 # Each directory in GROUP_REWRITE is a repository whose files name repositories
@@ -2759,6 +3004,8 @@ move_cmd() {
   rewrite_move "$src" "$dest" || rewrote=1
   claude_after_move "$src" "$dest" || rewrote=1
   mentions "$src" "$dest"
+  prose_after_move "$src"
+  rebuild_after_move "$src" "$dest"
   [ "$rewrote" -eq 0 ] || echo "the move itself is done; what is keyed by its place was not all carried along (see above)"
   return "$rewrote"
 }
@@ -3013,6 +3260,37 @@ clones_named() {
 }
 abs_place() { case $1 in /*) printf '%s\n' "$1" ;; *) printf '%s/%s\n' "$HOME" "$1" ;; esac; } # a store path, absolute
 
+# store_renamed OLD NEW: whether the store's history says that the group keyed
+# OLD is keyed NEW now: `rename` (and `publish`) commit "OLD is NEW now" there,
+# on whichever host ran them.
+store_renamed() {
+  store_on && [ -e "$store/.git" ] || return 1
+  git -C "$store" log --format=%s 2>/dev/null | grep -qF -- ": $1 is $2 now"
+}
+# layout_renamed HOST DIR HERE THERE: DIR is a group here whose origin names it
+# HERE, and HOST's store names it THERE. Two names for one place: say which is
+# the newer when the store's history knows (a rename is committed there), with the
+# command that makes this host follow; say only the two names when it does not.
+layout_renamed() {
+  local h=$1 dir=$2 here=$3 there=$4 ho=${3%%/*} to=${4%%/*} url new
+  # Only a rename (the same owner), and only between names a remote gave.
+  if [[ $here != path:* && $there != path:* && ${ho,,} == "${to,,}" ]]; then
+    if store_renamed "$here" "$there"; then
+      url=$(git -C "$dir" config --get remote.origin.url)
+      new=$(swap_name "$url" "${here#*/}" "${there#*/}")
+      finding layout "$(tilde "$dir")" "$h has $there here; this host has $here, which was renamed to $there (the store's history says so)" \
+        "git -C $(tilde "$dir") remote set-url origin $new && group -C $(tilde "$dir") record"
+      return
+    fi
+    if store_renamed "$there" "$here"; then
+      finding layout "$(tilde "$dir")" "$h has $there here, which is the name this was renamed from; $h has not followed the rename to $here yet" \
+        "group doctor, on $h"
+      return
+    fi
+  fi
+  finding layout "$(tilde "$dir")" "$h has $there here; this host has $here"
+}
+
 # The store: every host's file against this machine.
 doctor_layout() {
   store_on || return 0
@@ -3049,7 +3327,7 @@ doctor_layout() {
       if [ -e "$dir/.git" ]; then
         here=$(group_key "$dir")
         if [ "${here,,}" != "${k,,}" ]; then
-          finding layout "$(tilde "$dir")" "$h has $k here; this host has $here"
+          layout_renamed "$h" "$dir" "$here" "$k"
           continue
         fi
         # The same repository, spelt otherwise in this clone's origin: the
@@ -3212,22 +3490,41 @@ doctor_claude() {
   done
 }
 
-# The mentions places: their files, one per line (a directory's tracked
-# files, or all of them outside .git when it is no repository).
-mention_files() {
-  local m f
-  while IFS= read -r m; do
-    [ -n "$m" ] || continue
-    if [ -f "$m" ]; then
-      printf '%s\n' "$m"
-    elif [ -d "$m" ]; then
-      if [ -e "$m/.git" ]; then
-        git -C "$m" ls-files -z | while IFS= read -r -d '' f; do [ -f "$m/$f" ] && printf '%s\n' "$m/$f"; done
-      else
-        find "$m" -name .git -prune -o -type f -print
-      fi
-    fi
-  done <<<"$mention_places"
+# home_path_pat: an ERE for a path under the repos root, in each spelling of the
+# home directory (the real one, ~, $HOME, ${HOME}, the Nix one).
+home_path_pat() {
+  printf '%s' "($HOME|~|[\$]HOME|[\$][{]HOME[}]|[\$][{]config[.]home[.]homeDirectory[}])/${repos_root#"$HOME"/}/[^][ \"'\`()<>|,;]*"
+}
+# home_path TEXT: what home_path_pat matched, as an absolute path with the
+# punctuation of a sentence cut off its end; fails for one that is templated.
+home_path() {
+  local p=$1
+  # shellcheck disable=SC2016,SC2088 # the spellings, matched literally
+  case $p in
+    "$HOME"/*) ;;
+    '~/'*) p=$HOME/${p#'~/'} ;;
+    '$HOME/'*) p=$HOME/${p#'$HOME/'} ;;
+    '${HOME}/'*) p=$HOME/${p#'${HOME}/'} ;;
+    '${config.home.homeDirectory}/'*) p=$HOME/${p#'${config.home.homeDirectory}/'} ;;
+    *) return 1 ;;
+  esac
+  while :; do
+    case $p in *[.:]) p=${p%?} ;; *) break ;; esac
+  done
+  case $p in *'$'* | *'*'* | *'{'*) return 1 ;; esac
+  printf '%s\n' "$p"
+}
+# gone_repo PATH: for a path that does not exist, succeed when it is drift: the
+# nearest directory above it that exists is no repository (a file a repository
+# here no longer has is not drift), and print what is gone (`gone_name`, the
+# first part of PATH below that directory).
+gone_name="" gone_dir=""
+gone_repo() {
+  local dir=${1%/*}
+  while [ ! -e "$dir" ]; do dir=${dir%/*}; done
+  git -C "$dir" rev-parse --show-toplevel >/dev/null 2>&1 && return 1
+  gone_dir=$dir
+  gone_name=$(missing_repo "$1" "$dir")
 }
 # missing_repo PATH DIR: the first part of PATH below DIR (the nearest
 # directory above it that exists): the name of what is gone.
@@ -3257,40 +3554,23 @@ on_demand() {
 }
 doctor_mentions() {
   [ -n "$mention_places" ] || return 0
-  local file line text p dir k url c root_rel pat idpat ignored
+  local file line text p dir k url c pat idpat ignored
   # A repos ID of three parts or more, in backquotes (matched literally).
   # shellcheck disable=SC2016
   idpat='`[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+`'
-  root_rel=${repos_root#"$HOME"/}
   # A path under the repos root, in each spelling of the home directory.
-  # shellcheck disable=SC2016
-  pat="($HOME|~|[\$]HOME|[\$][{]HOME[}]|[\$][{]config[.]home[.]homeDirectory[}])/$root_rel/[^][ \"'\`()<>|,;]*"
+  pat=$(home_path_pat)
   while IFS= read -r file; do
     grep -Iq . "$file" 2>/dev/null || continue # text only
     ignored=$(ignored_lines "$file")
     while IFS=: read -r line text; do
       [[ $ignored != *":$line:"* ]] || continue
-      p=$text
-      # shellcheck disable=SC2016,SC2088 # the spellings, matched literally
-      case $p in
-        "$HOME"/*) ;;
-        '~/'*) p=$HOME/${p#'~/'} ;;
-        '$HOME/'*) p=$HOME/${p#'$HOME/'} ;;
-        '${HOME}/'*) p=$HOME/${p#'${HOME}/'} ;;
-        '${config.home.homeDirectory}/'*) p=$HOME/${p#'${config.home.homeDirectory}/'} ;;
-        *) continue ;;
-      esac
-      while :; do
-        case $p in *[.:]) p=${p%?} ;; *) break ;; esac
-      done
-      case $p in *'$'* | *'*'* | *'{'*) continue ;; esac
+      p=$(home_path "$text") || continue
       [ ! -e "$p" ] || continue
       # Only a repository that is gone is drift: a file a repository here no
       # longer has (renamed in its own history) is not.
-      dir=${p%/*}
-      while [ ! -e "$dir" ]; do dir=${dir%/*}; done
-      git -C "$dir" rev-parse --show-toplevel >/dev/null 2>&1 && continue
-      c=$(clones_named "$(missing_repo "$p" "$dir")" | head -n 1)
+      gone_repo "$p" || continue
+      c=$(clones_named "$gone_name" | head -n 1)
       finding mention "$(tilde "$file"):$line" "$(tilde "$p") does not exist$([ -z "$c" ] || echo "; $(tilde "$c") has its name")"
     done < <(grep -n -o -E "$pat" "$file" 2>/dev/null | sort -u)
     while IFS=: read -r line text; do
@@ -3318,13 +3598,91 @@ doctor_mentions() {
         # cloned at another place is drift; one not cloned here is not.
         jq -e '.repos | type == "object"' "$file" >/dev/null 2>&1 || continue
         while IFS=$'\t' read -r p url; do
-          [ ! -e "$HOME/$p" ] || continue
+          if [ -e "$HOME/$p" ]; then
+            # The key's place has a clone whose origin is another repository than
+            # the url says: it was renamed (or the url never matched).
+            manifest_url_new "$p" "$url" || continue
+            if manifest_rewritable "$file"; then
+              finding mention "$(tilde "$file")" "the repos key $p has the url of $(url_key "$url"); the clone there has origin $mu_key" "group doctor --fix (writes $mu_new)"
+            else
+              finding mention "$(tilde "$file")" "the repos key $p has the url of $(url_key "$url"); the clone there has origin $mu_key" "change the url to $mu_new"
+            fi
+            continue
+          fi
           c=$(clones_of "$(url_key "$url")" | head -n 1)
           [ -z "$c" ] || finding mention "$(tilde "$file")" "the repos key $p does not exist; $(url_key "$url") is at $(tilde "$c")" "rename the key to ${c#"$HOME"/}"
         done < <(jq -r '.repos | to_entries[] | select(.value | type == "string") | [.key, .value] | @tsv' "$file")
         ;;
     esac
   done < <(mention_files)
+}
+
+# The text of the prose places (see "prose"): a path that is meant to be true now
+# and names a repository that is gone from there and cloned elsewhere under the
+# same name. `index.md` pages first.
+doctor_prose() {
+  [ -n "$prose_places" ] || return 0
+  local file line text rest m pre seen p c key pat
+  local -a cs
+  local -A said=()
+  pat=$(home_path_pat)
+  while IFS= read -r file; do
+    grep -Iq . "$file" 2>/dev/null || continue # text only
+    grep -qE -- "$pat" "$file" 2>/dev/null || continue
+    local -A hist=()
+    while IFS= read -r line; do hist[$line]=1; done < <(prose_history "$file")
+    while IFS=: read -r line text; do
+      [ -z "${hist[$line]:-}" ] || continue
+      rest=$text seen=""
+      while [[ $rest =~ $pat ]]; do
+        m=${BASH_REMATCH[0]}
+        pre=${rest%%"$m"*}
+        seen+=$pre
+        # A date before the place: what was true then, not now.
+        ! dated_text "$seen" || break
+        seen+=$m
+        rest=${rest#*"$pre$m"}
+        p=$(home_path "$m") || continue
+        [ ! -e "$p" ] || continue
+        gone_repo "$p" || continue
+        mapfile -t cs < <(clones_named "$gone_name")
+        [ ${#cs[@]} -gt 0 ] || continue
+        key=$file:$line:$p
+        [ -z "${said[$key]:-}" ] || continue
+        said[$key]=1
+        if [ ${#cs[@]} -eq 1 ]; then c="$(tilde "${cs[0]}") has its name"; else c="${#cs[@]} clones have its name ($(tilde_list "${cs[@]}"))"; fi
+        finding prose "$(tilde "$file"):$line" "$(tilde "$p") does not exist; $c"
+      done
+    done < <(grep -nE -- "$pat" "$file")
+  done < <(prose_files)
+}
+
+# The `rebuild` aliases are made at each switch, so one names the places of the
+# generation in use (see "the rebuild helper"): a place it names that is gone and
+# cloned elsewhere under the same name is said, with the command that has the new
+# place, to type by hand once.
+doctor_rebuild() {
+  local name body m p old cmd what pat seen
+  local -a cs
+  pat=$(home_path_pat)
+  while IFS=$'\t' read -r name body; do
+    [ -n "$name" ] || continue
+    what="" cmd=$body seen=" "
+    while IFS= read -r m; do
+      p=$(home_path "$m") || continue
+      [ ! -e "$p" ] || continue
+      gone_repo "$p" || continue
+      mapfile -t cs < <(clones_named "$gone_name")
+      [ ${#cs[@]} -eq 1 ] || continue
+      old=$gone_dir/$gone_name
+      [[ $seen != *" $old "* ]] || continue
+      seen+="$old "
+      what+="${what:+; }the alias $name names $(tilde "$old"), which is gone; $(tilde "${cs[0]}") has its name"
+      cmd=$(sub_place "$old" "${cs[0]}" <<<"$cmd")
+    done < <(grep -o -E -- "$pat" <<<"$body")
+    [ -z "$what" ] ||
+      finding rebuild "$(tilde "$zshrc")" "$what; the alias is made at each switch, so the first rebuild after the fix is typed by hand, once" "$cmd"
+  done < <(rebuild_aliases)
 }
 
 # The registry: a group here with a remote has an entry.
@@ -3339,6 +3697,108 @@ doctor_registry() {
     grep -qixF -- "$k" <<<"$keys" ||
       finding registry "$(tilde "$d")" "the group $k has no entry in $(tilde "$registry")" "add [repos.\"$k\"] (devlog = false unless it has a folder of its own)"
   done
+}
+
+# manifest_url_new KEY URL: the clone at ~/KEY has an origin that names another
+# repository than URL does (compared as GitHub does, case aside). Succeeds with
+# `mu_key`, the owner/name of that origin, and `mu_new`, URL as the manifest
+# spells it (its form, its .git) naming that repository. Fails for a place that
+# is no clone, a clone with no origin, and the same repository.
+mu_key="" mu_new=""
+manifest_url_new() {
+  local o k m u=${2%/} suffix=""
+  [ -e "$HOME/$1/.git" ] || return 1
+  o=$(git -C "$HOME/$1" config --get remote.origin.url 2>/dev/null) || return 1
+  k=$(url_key "$o")
+  m=$(url_key "$2")
+  [ -n "$k" ] && [ -n "$m" ] && [ "${k,,}" != "${m,,}" ] || return 1
+  mu_key=$k
+  # The last two parts are the owner and the name; a .git after them stays.
+  case $u in *.git) u=${u%.git} suffix=.git ;; esac
+  mu_new=$(sed -E "s#[^/:]+/[^/:]+\$#$k#" <<<"$u")$suffix
+}
+# manifest_rewritable FILE: FILE is the manifest of a directory in the rewrite
+# list, so that `doctor --fix` writes it.
+manifest_rewritable() {
+  case $1 in */vscode/manifest.json) ;; *) return 1 ;; esac
+  grep -qxF -- "${1%/vscode/manifest.json}" <<<"$rewrite_places"
+}
+url_awk=$(
+  cat <<'AWK'
+BEGIN {
+  while ((getline l < pairs) > 0) {
+    split(l, a, "\t")
+    n++
+    key[n] = "\"" a[1] "\""
+    old[n] = "\"" a[2] "\""
+    new[n] = "\"" a[3] "\""
+  }
+}
+{
+  for (i = 1; i <= n; i++) {
+    p = index($0, key[i])
+    if (p == 0) continue
+    rest = substr($0, p + length(key[i]))
+    if (!match(rest, /^[ \t]*:[ \t]*/)) continue
+    val = substr(rest, RLENGTH + 1)
+    if (substr(val, 1, length(old[i])) != old[i]) continue
+    $0 = substr($0, 1, p - 1 + length(key[i])) substr(rest, 1, RLENGTH) new[i] substr(val, length(old[i]) + 1)
+  }
+  print
+}
+AWK
+)
+# doctor_fix_urls PLACE: in PLACE's manifest, each repos url that names another
+# repository than the clone at its key does follows that clone's origin (a rename
+# that was made elsewhere or by hand): plain text substitution of that one value,
+# on the key's line, committed alone. Refused, said and nothing changed, when
+# PLACE is no repository, is on no branch or in the middle of an operation, or
+# its manifest has uncommitted changes (the same refusals as the places').
+doctor_fix_urls() {
+  local place=$1 manifest=$1/vscode/manifest.json pairs new p url why n
+  [ -f "$manifest" ] || return 0
+  pairs=$(mktemp)
+  while IFS=$'\t' read -r p url; do
+    case $p$url in *\"* | *\\*) continue ;; esac
+    manifest_url_new "$p" "$url" || continue
+    printf '%s\t%s\t%s\n' "$p" "$url" "$mu_new" >>"$pairs"
+  done < <(jq -r '.repos // {} | to_entries[] | select(.value | type == "string") | [.key, .value] | @tsv' "$manifest" 2>/dev/null)
+  if [ ! -s "$pairs" ]; then
+    rm -f -- "$pairs"
+    return 0
+  fi
+  n=$(grep -c . "$pairs")
+  if [ "$(git -C "$place" rev-parse --show-toplevel 2>/dev/null)" != "$(realpath -- "$place")" ]; then
+    echo "$(tilde "$place") is not a repository: its urls were not rewritten"
+    rm -f -- "$pairs"
+    return 1
+  fi
+  if why=$(busy "$place"); then
+    echo "$(tilde "$place"): $why: its urls were not rewritten"
+    rm -f -- "$pairs"
+    return 1
+  fi
+  if [ -n "$(git -C "$place" status --porcelain=v1 -- vscode/manifest.json 2>/dev/null)" ]; then
+    echo "not rewritten: $(tilde "$manifest") has uncommitted changes (commit or discard them and run \`group doctor --fix\`)"
+    rm -f -- "$pairs"
+    return 1
+  fi
+  new=$(mktemp)
+  awk -v pairs="$pairs" "$url_awk" "$manifest" >"$new"
+  if cmp -s -- "$manifest" "$new" || ! jq empty "$new" 2>/dev/null; then
+    echo "$(tilde "$manifest"): the urls could not be rewritten in place: left as they are"
+    rm -f -- "$pairs" "$new"
+    return 1
+  fi
+  if [ "$dry" = true ]; then echo "would rewrite the urls in $(tilde "$manifest"):"; else echo "rewrite the urls in $(tilde "$manifest"):"; fi
+  awk -F'\t' '{ print "  " $1 ": " $2 " -> " $3 }' "$pairs"
+  if [ "$dry" = true ]; then
+    diff -u --label a/vscode/manifest.json --label b/vscode/manifest.json "$manifest" "$new" | sed 's/^/    /'
+  else
+    cat -- "$new" >"$manifest" || return 1
+  fi
+  commit_paths "$place" "$(printf "chore(group): %s manifest url(s) follow the clones' origins\n\n%s" "$n" "$(awk -F'\t' '{ print $1 ": " $2 " -> " $3 }' "$pairs")")" vscode/manifest.json
+  rm -f -- "$pairs" "$new"
 }
 
 # doctor_fix: for a repository moved by hand, the files keyed by place in the
@@ -3377,6 +3837,8 @@ doctor_fix_places() {
       echo "$(tilde "$place"): no repos key in its manifest names a place that is gone and has a clone elsewhere"
     fi
     rm -f -- "$pairs"
+    # Then the urls: a key whose place has a clone of another repository than its url names.
+    doctor_fix_urls "$place" || status=1
   done <<<"$rewrite_places"
   return "$status"
 }
@@ -3441,7 +3903,7 @@ doctor_print() {
   jq -r --arg e "$e" --arg n "$n" '
     def c($code): if $e == "" then "" else $e + "[" + $code + "m" end;
     def off: c("0");
-    def kindc: {layout: "1;35", carry: "1;35", member: "1;34", parents: "1;34", claude: "1;34", mention: "1;33", registry: "1;31"}[.] // "1";
+    def kindc: {layout: "1;35", carry: "1;35", member: "1;34", parents: "1;34", claude: "1;34", mention: "1;33", rebuild: "1;33", prose: "1;33", registry: "1;31"}[.] // "1";
     def paths: if $e == "" then . else gsub("(?<s>^|[ (])(?<p>~?/[^ ,;()]*[^ ,;().:])"; .s + c("36") + .p + off) end;
     (map(
       (.kind as $k | c($k | kindc) + $k + off) + "  " + c("1") + .place + off + "\n"
@@ -3453,10 +3915,11 @@ doctor_print() {
   ' <<<"$1"
 }
 doctor_cmd() {
-  local json=false only="" part found colour=auto fix=false fixed=0
+  local json=false only="" part found colour=auto fix=false fixed=0 prose=false
   while [ $# -gt 0 ]; do
     case $1 in
       --json) json=true ;;
+      --prose) prose=true ;;
       --fix) fix=true ;;
       -n | --dry-run) dry=true ;;
       --no-claude) claude_off=true ;;
@@ -3474,6 +3937,8 @@ doctor_cmd() {
   done
   [ "$dry" = false ] || [ "$fix" = true ] || usage
   [ "$fix" = true ] || { [ "$claude_off" = false ] && [ "$claude_merge" = false ] && [ "$claude_closed" = false ]; } || usage
+  # --prose names what to read: with --only, it adds the text to what is named.
+  [ "$prose" = false ] || [ -z "$only" ] || only+=,prose
   ui_init "$colour"
   doctor_clones
   # What is mended first, so that the report is of what is left. With -n the
@@ -3488,8 +3953,10 @@ doctor_cmd() {
   elif [ "$fix" = true ]; then
     echo "nothing to mend in $only: --fix mends the places in the rewrite directories (mentions) and Claude's folders (claude)"
   fi
-  for part in layout members parents claude mentions registry; do
+  for part in layout members parents claude mentions rebuild prose registry; do
     [[ -z $only || ",$only," == *",$part,"* ]] || continue
+    # The text is read when asked for: most of what is in it is history.
+    [ "$part" != prose ] || [ "$prose" = true ] || [[ ",$only," == *",prose,"* ]] || continue
     "doctor_$part"
   done
   found=$(printf '%s\n' "${doctor_findings[@]}" | jq -s -c '.')
@@ -3502,6 +3969,9 @@ doctor_cmd() {
       if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then colour=always; else colour=never; fi
     fi
     doctor_print "$found" "$([ "$colour" = always ] && echo true || echo false)"
+    if jq -e 'any(.[]; .kind == "prose")' >/dev/null <<<"$found"; then
+      echo "prose is only listed: edit the line, or end it with \`group doctor: ignore\` when it is history"
+    fi
   fi
   [ "$found" = "[]" ]
 }

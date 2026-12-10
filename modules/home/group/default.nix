@@ -89,6 +89,33 @@ in {
       '';
     };
 
+    prose = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [];
+      example = lib.literalExpression ''
+        [
+          "''${config.home.homeDirectory}/Documents/git/thecathe/devlog"
+          "''${config.home.homeDirectory}/.claude/projects/*/memory"
+        ]
+      '';
+      description = ''
+        Files and directories of text (the Markdown and plain text files in
+        them) that name repositories by their place: a devlog, the notes Claude
+        Code keeps per project. `group doctor --prose` reads them and lists the
+        lines that are meant to be true now and name a place a repository has
+        left (it is gone from there and cloned elsewhere under the same name),
+        `index.md` pages first. What is history, by the page's structure, is
+        left alone: a heading with a date in it and what is under it, a
+        paragraph, list item or table row that begins with a date, a line with
+        a date before the place on it, and a line that says
+        `group doctor: ignore`. An entry may hold `*`, expanded when the
+        command runs. `group move` counts, for the place it left, the pages
+        here that still name it. Nothing in them is ever rewritten: unlike
+        `rewrite`, this is text for a person, and unlike `mentions` it is read
+        by what it means.
+      '';
+    };
+
     publishPrefix = lib.mkOption {
       type = lib.types.nullOr (lib.types.strMatching "[A-Za-z0-9_.-]+");
       default = null;
@@ -107,7 +134,7 @@ in {
       type = lib.types.package;
       default = import ./package.nix {
         inherit pkgs;
-        inherit (cfg) store storeFile host mentions publishPrefix rewrite;
+        inherit (cfg) store storeFile host mentions publishPrefix rewrite prose;
         # References and group actions go through `repos` (where, --only):
         # the one dots.repos installs, with its root, when it is on.
         repos =

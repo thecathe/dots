@@ -214,6 +214,31 @@ check "move: into a group (DEST a directory: under it), a member" [ -d "$G/a/.gi
 check "move: says the repos ID and what still names the old place" has "repos ID: o/a -> o/g/a" '&&' hasre "notes.txt:1:the old place: "
 gn=$(count "$G")
 hn=$(count "$H")
+# What prose still names the old place is counted (current-state text apart from history),
+# and a `rebuild` alias that names it is said, with the command to type by hand once.
+mkdir -p "$root/pr"
+printf '# Notes\n\nThe clone is at `%s`.\n\n## Moved (2026-12-01)\n\nIt was at `%s`.\n' "$G/a" "$G/a" >"$root/pr/index.md"
+printf -- '- 2026-11-09: it was at %s\n- on 2026-11-10, again %s\n' "$G/a" "$G/a" >"$root/pr/log.md"
+printf 'a script, not prose: %s\n' "$G/a" >"$root/pr/run.sh"
+cat >"$root/zshrc" <<EOF
+alias -- ll='ls $G/a'
+alias -- rebuild='(cd $G0/other && build --override-input a $G/a --flag);
+printf "Press Enter...";
+read -r _
+'
+alias -- rebuild-pinned='(cd $G0/other && switch);
+read -r _
+'
+EOF
+out=$(GROUP_PROSE=$root/pr GROUP_ZSHRC=$root/zshrc GROUP_REPOS_ROOT=$root/git group move -n --color=never "$G/a" "$H/a")
+check "move: the pages that still name the old place are counted, current-state text apart from dated history" \
+  has "prose  $G/a" '&&' has "  named by 2 pages: 1 line in current-state text, 3 in dated history" '&&' has "    $root/pr/index.md:3" '&&' \
+  not hasre 'log.md|run.sh' '&&' hasre '^  → group doctor --prose lists '
+check "move: a rebuild alias that names it is said, with the command to type by hand, the new place in it" \
+  has "rebuild  $root/zshrc" '&&' has "  the alias rebuild names $G/a" '&&' has "    (cd $G0/other && build --override-input a $H/a --flag)" '&&' \
+  not hasre 'alias (rebuild-pinned|ll)' '&&' [ -d "$G/a/.git" ]
+out=$(GROUP_PROSE="" GROUP_ZSHRC=$root/nothing GROUP_REPOS_ROOT=$root/git group move -n --color=never "$G/a" "$H/a")
+check "move: with no prose configured and no shell file, neither is said" not hasre '^(prose|rebuild)  '
 out=$(group move "$G/a" "$H/a")
 check "move: between groups, one commit in each" [ -d "$H/a/.git" ] '&&' [ ! -e "$G/a" ] '&&' [ "$(count "$G")" = $((gn + 1)) ] '&&' \
   [ "$(count "$H")" = $((hn + 1)) ] '&&' [ "$(subject "$G")" = "chore(group): remove a" ] '&&' [ "$(subject "$H")" = "chore(group): add a" ] '&&' \

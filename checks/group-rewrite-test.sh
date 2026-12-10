@@ -249,6 +249,38 @@ check "move out of a group: the places follow there too, in one commit" [ "$rc" 
   [ "$(subject "$W")" = "chore(group): git/o/grp/beta is at git/o/beta-out now" ] '&&' holds "$m" '"git/o/beta-out":' '&&' \
   [ -f "$W/nvim/git/o/beta-out/s3.json" ] '&&' holds "$W/vscode/b.code-workspace" '"path": "../../git/o/beta-out"' '&&' clean "$W"
 
+# --- a repository renamed on GitHub (here, elsewhere or by hand): the manifest's url follows the
+# clone's origin, as text on that one line, in a commit of its own. A name that differs in case only
+# is the same repository.
+git -C "$O/gamma-renamed" remote set-url origin "$R/gamma2.git"
+json=$(group doctor --json --only mentions)
+out=$(jq -r '.findings[] | "\(.what)|\(.hint)"' <<<"$json")
+check "manifest url: a key whose clone has another origin than the url is reported, with the command" \
+  [ "$(jq '[.findings[] | select(.what | test("gamma-renamed"))] | length' <<<"$json")" -eq 1 ] '&&' \
+  has "the repos key git/o/gamma-renamed has the url of remotes/gamma; the clone there has origin remotes/gamma2|group doctor --fix (writes $R/gamma2.git)"
+n7=$(count "$W")
+out=$(group doctor --fix -n --only mentions 2>&1)
+rc=$?
+check "manifest url: --fix -n says what it would write, shows the line, and writes nothing" [ "$rc" -eq 0 ] '&&' hasre '^would rewrite the urls in .*/workspaces/vscode/manifest.json:$' '&&' \
+  has "  git/o/gamma-renamed: $R/gamma.git -> $R/gamma2.git" '&&' hasre '^    \+    "git/o/gamma-renamed": ' '&&' [ "$(count "$W")" = "$n7" ] '&&' clean "$W"
+echo >>"$m"
+out=$(group doctor --fix --only mentions 2>&1)
+rc=$?
+check "manifest url: a manifest with uncommitted changes is refused, and left" [ "$rc" -eq 1 ] '&&' hasre 'not rewritten: .*/manifest.json has uncommitted changes' '&&' \
+  [ "$(count "$W")" = "$n7" ] '&&' holds "$m" "\"git/o/gamma-renamed\": \"$R/gamma.git\""
+git -C "$W" checkout -q -- vscode/manifest.json
+out=$(group doctor --fix --only mentions 2>&1)
+check "manifest url: --fix writes it, one commit of that file alone, no other line changed" [ "$(count "$W")" = $((n7 + 1)) ] '&&' \
+  [ "$(subject "$W")" = "chore(group): 1 manifest url(s) follow the clones' origins" ] '&&' [ "$(touched "$W")" = vscode/manifest.json ] '&&' \
+  holds "$m" "\"git/o/gamma-renamed\": \"$R/gamma2.git\"" '&&' [ "$(git -C "$W" diff --numstat HEAD~1 HEAD -- vscode/manifest.json | cut -f1,2)" = "$(printf '1\t1')" ] '&&' \
+  body_has "$W" "git/o/gamma-renamed: $R/gamma.git -> $R/gamma2.git" '&&' clean "$W"
+out=$(group doctor --fix --only mentions 2>&1)
+check "manifest url: a second run has nothing to do" [ "$(count "$W")" = $((n7 + 1)) ] '&&' not hasre 'rewrite the urls'
+git -C "$O/gamma-renamed" remote set-url origin "$R/GAMMA2.git"
+json=$(group doctor --json --only mentions)
+check "manifest url: a difference of case is not a rename" [ "$(jq '[.findings[] | select(.what | test("gamma-renamed"))] | length' <<<"$json")" -eq 0 ]
+git -C "$O/gamma-renamed" remote set-url origin "$R/gamma2.git"
+
 # --- the places it would make already exist: refused whole, whatever else was to follow.
 # (1) an nvim file at the new place already
 mv "$O/alpha-x" "$O/alpha-y"
