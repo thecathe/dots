@@ -252,7 +252,7 @@ check "claude: one finding, the folder whose place is gone" [ "$(kinds)" = claud
   [ "$(jq -r '.findings[0].place' <<<"$json")" = "$cl/-old" ] '&&' \
   [ "$(jq -r '.findings[0].what' <<<"$json")" = "kept for ~/old/place/grp, which is gone; ~/git/o/grp has its name" ]
 check "claude: the clone's own folder exists, so it is to merge" \
-  [ "$(jq -r '.findings[0].hint' <<<"$json")" = "group doctor --fix --merge-claude (merges it into $cl/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$G/grp"), that folder exists already)" ]
+  [ "$(jq -r '.findings[0].hint' <<<"$json")" = "group doctor --fix --merge-claude (a session was started at the new place, so $cl/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$G/grp") exists already: this merges the old folder into it; with -n it says first what would move)" ]
 out=$(jq -r '.findings[].place' <<<"$json")
 
 # --- mentions: places named in config files.

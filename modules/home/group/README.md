@@ -136,7 +136,9 @@ directory is `$GROUP_CLAUDE_DIR`, else `$CLAUDE_CONFIG_DIR`, else `~/.claude`.)
   folder already renamed (by an earlier `move`, or by hand) still holds sessions that began at the old place; it is found
   by its name.
 - **Rename, or merge with a flag.** The folder is renamed when the new one does not exist. When it does, the folder is
-  left, said, exit 1 (the move itself is done), until `--merge-claude`: sessions and memory notes move across, a file
+  left, said, exit 1 (the move itself is done; the reason is that a session was started at the new place, so it has a
+  folder of its own), until `group doctor --fix --merge-claude` (which `move` and `doctor` both name, since `move` cannot
+  be run again on a repository that has moved; add `-n` to see first what would move): sessions and memory notes move across, a file
   with the same name and the same bytes is dropped, one with other bytes refuses the whole merge, nothing changed;
   `MEMORY.md` gains the lines whose link target the new index lacks (a line the new one has stays as it is) and the lines
   with no link that it lacks; both `memory/` folders are copied to `~/.cache/group/claude-backup/<time>/` first; the old
