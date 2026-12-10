@@ -22,6 +22,8 @@ fails=0
 ok() { printf 'ok    %s\n' "$1"; }
 bad() {
   printf 'FAIL  %s\n' "$1"
+  # What the command under test said last, to read the failure by.
+  [ -z "${out:-}" ] || sed 's/^/        | /' <<<"$out"
   fails=$((fails + 1))
 }
 # check NAME CONDITION...: conditions joined by a quoted '&&', every one must hold.
@@ -196,6 +198,48 @@ check "layout: this host's store names a place where the group no longer is" \
   has "~/git/o/grp|this host's store says remotes/grp is here; it is at ~/git/o/grp-moved|group -C ~/git/o/grp-moved record"
 mv "$G/grp-moved" "$G/grp"
 
+# --- one place, two names: desk's store names the group remotes/grp, this clone's origin
+# says remotes/old-grp (the section of this host's own file is that too). Without a
+# rename in the store's history only the two names are said; with it, which is newer,
+# and for this host's side the command that follows; from the other side, who has to.
+own=$store/lap/groups.conf
+git config -f "$own" --rename-section group.remotes/grp group.remotes/old-grp
+git config -f "$own" group.remotes/elsewhere.path git/o/elsewhere
+git config -f "$own" --add group.remotes/elsewhere.carry x
+git -C "$G/grp" remote set-url origin "$R/old-grp.git"
+layouts() { jq -r '.findings[] | select(.kind == "layout" and .place == "~/git/o/grp") | "\(.what)|\(.hint)"' <<<"$json"; }
+json=$(group doctor --json --only layout)
+out=$(layouts)
+check "renamed: two names for one place and no rename in the store's history: the two names, no command" \
+  has "desk has remotes/grp here; this host has remotes/old-grp|null"
+git -C "$store" commit -q --allow-empty -m "chore(groups): desk: remotes/old-grp is remotes/grp now"
+json=$(group doctor --json --only layout)
+out=$(layouts)
+check "renamed: the store's history says it was renamed there: the direction, and the command that follows" \
+  has "desk has remotes/grp here; this host has remotes/old-grp, which was renamed to remotes/grp (the store's history says so)|git -C ~/git/o/grp remote set-url origin $R/grp.git && group -C ~/git/o/grp record"
+git -C "$G/grp" remote set-url origin "$R/grp.git"
+out=$(group -C "$G/grp" record)
+check "renamed: record, after the new origin, replaces the section the group had under its old name" \
+  has "remotes/grp: replaces the section remotes/old-grp (the same place)" '&&' \
+  [ "$(git config -f "$own" --get group.remotes/grp.path)" = git/o/grp ] '&&' \
+  [ -z "$(git config -f "$own" --get-regexp '^group[.]remotes/old-grp[.]')" ] '&&' \
+  [ "$(git config -f "$own" --get group.remotes/elsewhere.path)" = git/o/elsewhere ]
+git config -f "$own" --remove-section group.remotes/elsewhere
+json=$(group doctor --json --only layout)
+out=$(layouts)
+check "renamed: followed, nothing is said of that place any more" [ -z "$out" ]
+git config -f "$store/desk/groups.conf" --rename-section group.remotes/grp group.remotes/old-grp
+json=$(group doctor --json --only layout)
+out=$(layouts)
+check "renamed: the other way round, the other host has not followed the rename yet, and it is told so" \
+  has "desk has remotes/old-grp here, which is the name this was renamed from; desk has not followed the rename to remotes/grp yet|group doctor, on desk"
+git config -f "$store/desk/groups.conf" --rename-section group.remotes/old-grp group.other/grp
+git -C "$store" commit -q --allow-empty -m "chore(groups): desk: remotes/grp is other/grp now"
+json=$(group doctor --json --only layout)
+out=$(layouts)
+check "renamed: another owner is no rename, whatever the history says: the two names, no command" has "desk has other/grp here; this host has remotes/grp|null"
+git config -f "$store/desk/groups.conf" --rename-section group.other/grp group.remotes/grp
+
 # --- Claude Code: a folder kept for a place that is gone, and one renamed already.
 cl=$GROUP_CLAUDE_DIR/projects
 mkdir -p "$cl/-old" "$cl/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$G/grp")"
@@ -253,6 +297,112 @@ check "mention: a workspace folder in a manifest key whose repository is cloned 
 check "mention: a line that says group doctor: ignore is skipped, in any kind of file" \
   not hasre 'home.nix:6' '&&' not hasre 'w.code-workspace:6'
 export GROUP_MENTIONS=""
+
+# --- mentions: a manifest url that names another repository than the clone at its key has.
+m2=$root/mentions2
+mkdir -p "$m2/vscode"
+printf '{"repos": {"git/o/grp": "%s", "git/o/grp/m": "%s.git", "git/o": "%s"}}\n' "$R/old-grp.git" "$R/M" "$R/whatever.git" >"$m2/vscode/manifest.json"
+export GROUP_MENTIONS=$m2
+json=$(group doctor --json --only mentions)
+out=$(jq -r '.findings[] | "\(.place)|\(.what)|\(.hint)"' <<<"$json")
+check "manifest url: a key whose clone has another origin than the url says, said once, with the url to write" \
+  [ "$(jq '.findings | length' <<<"$json")" -eq 1 ] '&&' \
+  has "$m2/vscode/manifest.json|the repos key git/o/grp has the url of remotes/old-grp; the clone there has origin remotes/grp|change the url to $R/grp.git"
+check "manifest url: another case of the same name is the same repository, and a place that is no clone is nothing" \
+  not hasre 'git/o/grp/m' '&&' not hasre 'repos key git/o '
+json=$(GROUP_REWRITE=$m2 group doctor --json --only mentions)
+out=$(jq -r '.findings[] | "\(.hint)"' <<<"$json")
+check "manifest url: in a directory doctor --fix rewrites, the hint is that command" has "group doctor --fix (writes $R/grp.git)"
+export GROUP_MENTIONS=""
+
+# --- prose: the text of dots.group.prose. A path whose repository is gone from there and
+# cloned elsewhere under the same name (m is at ~/git/o/grp/m), in text meant to be true
+# now. What is history by the page's structure is left alone.
+pr=$root/prose
+mkdir -p "$pr/dir" "$pr/my notes/a/memory" "$pr/my notes/b/memory"
+printf 'The clone of m is at `~/git/o/m`, as the first page of a project says.\n' >"$pr/dir/index.md"
+cat >"$pr/dir/page.md" <<'EOF'
+# Page
+
+Current: the clone is at `~/git/o/m`.
+A finished worktree `~/git/o/m-wt/x`, and a place gone for good `~/git/o/gone-for-good/y`.
+A file the repository here has no more: `~/git/o/grp/no-such-file.md`.
+
+## Plan (2026-12-03)
+
+History: the clone was at `~/git/o/m`.
+
+### Under it
+
+Still history: `~/git/o/m`.
+
+## Other
+
+- 2026-11-09: it was at `~/git/o/m`,
+  and on the next line `~/git/o/m`.
+- a current item at `~/git/o/m`.
+On 2026-11-25 it was at `~/git/o/m`.
+It is at `~/git/o/m` (since 2026-11-25).
+| 2026-12-01 | `~/git/o/m` |
+| a row | `~/git/o/m` |
+
+```sh
+# a comment 2026-12-01, not a heading
+cd ~/git/o/m
+```
+
+After the fence, said to be history: `~/git/o/m`. <!-- group doctor: ignore -->
+Two spellings of one place: ~/git/o/m and `$HOME/git/o/m`.
+EOF
+printf 'a script, not text: ~/git/o/m\n' >"$pr/dir/run.sh"
+printf -- '---\nname: x\n# a yaml comment 2026-12-01\ndescription: the clone is at ~/git/o/m\n---\nBody.\n' >"$pr/my notes/a/memory/x.md"
+printf 'In another memory folder: ~/git/o/m.\n' >"$pr/my notes/b/memory/index.md"
+export GROUP_PROSE="$pr/dir"$'\n'"$pr/my notes/*/memory"
+json=$(group doctor --json)
+check "prose: not read unless asked" [ "$(jq '[.findings[].kind] | index("prose")' <<<"$json")" = null ]
+json=$(group doctor --json --only prose)
+out=$(jq -r '.findings[] | "\(.kind)|\(.place)|\(.what)|\(.hint)"' <<<"$json")
+places=$(jq -r '.findings[].place' <<<"$json" | sed "s#^$pr/##" | paste -sd' ' -)
+check "prose: only text meant to be true now, index pages first" \
+  [ "$places" = "dir/index.md:1 my notes/b/memory/index.md:1 dir/page.md:3 dir/page.md:19 dir/page.md:21 dir/page.md:23 dir/page.md:27 dir/page.md:31 my notes/a/memory/x.md:4" ]
+check "prose: the place that is gone, and the clone that has its name" \
+  has "prose|$pr/dir/index.md:1|~/git/o/m does not exist; ~/git/o/grp/m has its name|null"
+check "prose: a history by its structure is skipped: a dated heading, what is under it, a dated item and what carries on from it" \
+  not hasre 'page.md:(9|13|17|18)\|'
+check "prose: ...a date before the place on the line, a dated table row" not hasre 'page.md:(20|22)\|'
+check "prose: ...a date after the place is not history, and a heading inside a fence is no heading" hasre 'page.md:21\|' '&&' hasre 'page.md:27\|'
+check "prose: a worktree, a place gone for good, a file a repository lacks, a line that says group doctor: ignore" \
+  not hasre 'page.md:(4|5|30)\|'
+check "prose: one place spelt two ways on a line is said once" [ "$(grep -c 'page.md:31|' <<<"$out")" -eq 1 ]
+check "prose: front matter is read as text (a # in it is no heading), and a script is not prose" hasre 'x.md:4\|' '&&' not hasre 'run.sh'
+json=$(group doctor --json --prose --only mentions)
+check "prose: --prose adds it to what --only names" [ "$(jq '[.findings[].kind] | index("prose")' <<<"$json")" != null ]
+out=$(group doctor --color=never --only prose)
+check "prose: for a person, a block each, and a line that says what to do with them" has "prose  $pr/dir/index.md:1" '&&' has "  ~/git/o/m does not exist" '&&' \
+  has "9 findings: 9 prose" '&&' has 'prose is only listed: edit the line, or end it with `group doctor: ignore` when it is history'
+out=$(GROUP_PROSE="" group doctor --only prose)
+check "prose: nothing configured, nothing read" [ $? -eq 0 ] '&&' has "nothing out of place"
+export GROUP_PROSE=""
+
+# --- the rebuild helper: an alias (made at each switch, so a snapshot of the one before) that names a
+# place that is gone and is cloned elsewhere under the same name is said, with the command to type once.
+cat >"$HOME/.zshrc" <<EOF
+alias -- ll='ls $HOME/git/o/m'
+alias -- rebuild='(cd $HOME/git/o/grp && build --override-input m git+file://\$HOME/git/o/m --flag);
+printf "Press Enter...";
+read -r _
+'
+alias -- rebuild-pinned='(cd $HOME/git/o/grp && switch);
+read -r _
+'
+EOF
+json=$(group doctor --json --only rebuild)
+out=$(jq -r '.findings[] | "\(.kind)|\(.place)|\(.what)|\(.hint)"' <<<"$json")
+check "rebuild: an alias that names a place that is gone, the clone with its name, the command to type once" [ "$(kinds)" = rebuild ] '&&' \
+  has "rebuild|~/.zshrc|the alias rebuild names ~/git/o/m, which is gone; ~/git/o/grp/m has its name; the alias is made at each switch, so the first rebuild after the fix is typed by hand, once|(cd $HOME/git/o/grp && build --override-input m git+file://"'$HOME'"/git/o/grp/m --flag)"
+rm -f "$HOME/.zshrc"
+out=$(group doctor --only rebuild)
+check "rebuild: no shell file, nothing" [ $? -eq 0 ] '&&' has "nothing out of place"
 
 # --- registry: a group with a remote and no entry.
 reg=$root/registry.toml

@@ -48,7 +48,7 @@ the file, so a change needs no rebuild.
 | `group [status] [-r] [-a] [--json]` | the tree: members, local-only members and references; with `-r` the groups under it; `-a` asks remotes about pins of members not here |
 | `group select NAME...` / `deselect NAME...` | carry a member here, or not (nothing is deleted) |
 | `group sync [-r]` | clone what is selected and missing, put detached members back on their branch |
-| `group record [-r]` / `hosts` | write this machine's choice to the store / show every host's |
+| `group record [-r]` / `hosts` | write this machine's choice to the store (a section the file has under another key for the same place, the group's old name, is replaced) / show every host's |
 | `group add SOURCE [PATH]` | add a member: a url (cloned in), a clone elsewhere on this machine (moved in, with the worktrees beside it), or an ordinary submodule of the group (kept like a clone from now on) |
 | `group add --local DIR [PATH]` | add a clone with no remote as a local-only member |
 | `group add --reference SOURCE` | point at a repository elsewhere: a clone (its origin), `OWNER/NAME` (GitHub) or a url |
@@ -56,10 +56,10 @@ the file, so a change needs no rebuild.
 | `group drop NAME...` | deselect a member and delete its checkout (only when all of it is on a remote) |
 | `group new [--adopt] DIR` | a group: empty, or with `--adopt` of a directory that holds clones already (each added in place: a member, or local-only without a remote; worktrees hidden); inside a group it becomes a local-only member of it, and the clones that group already holds in DIR (a `move` into a folder inside a group records them there) go to the new group, which the group around lets go of, one commit each; what it holds deeper down is for a group of its own first (innermost first) |
 | `group publish [--public] [--owner O] [--name N] [DIR]` | create its GitHub repository (private by default), push it; a local-only member becomes a member (refused, before anything is created, while its parent's index still holds paths below it); a group's repository is named with `dots.group.publishPrefix` before its folder name (e.g. `group-research`) |
-| `group move [--no-claude] [--merge-claude] [--sessions-closed] SRC DEST` | move a repository into, out of or between groups; the files in `dots.group.rewrite` that name its old place (and its worktrees') are rewritten to the new one, and the nvim folder moves with it (see "Files keyed by place"); its Claude Code folders are renamed (see "Claude Code's project folders"), and the move is refused, before anything changes, while a Claude session is open in it; then list where it is still named by its old place (`dots.group.mentions`); when DEST is in no group it is a plain move, and `move` says that `repos` will not list the clone (unless it sits at OWNER/NAME) and the `group new --adopt` that makes the folder a group |
+| `group move [--no-claude] [--merge-claude] [--sessions-closed] SRC DEST` | move a repository into, out of or between groups; the files in `dots.group.rewrite` that name its old place (and its worktrees') are rewritten to the new one, and the nvim folder moves with it (see "Files keyed by place"); its Claude Code folders are renamed (see "Claude Code's project folders"), and the move is refused, before anything changes, while a Claude session is open in it; then list where it is still named by its old place (`dots.group.mentions`), count the pages of `dots.group.prose` that still name it, and say when a `rebuild` alias names it, with the command to type by hand once (see "Prose and the rebuild helper"); when DEST is in no group it is a plain move, and `move` says that `repos` will not list the clone (unless it sits at OWNER/NAME) and the `group new --adopt` that makes the folder a group |
 | `group rename [DIR] NAME` | rename its GitHub repository (same owner); the clone's origin, the url its group records (committed), and this host's store section follow; what still names the old name is listed (GitHub redirects it until a new repository takes it) |
-| `group doctor [--json] [--only KIND,...] [--color=WHEN]` | read-only: what no longer matches where repositories are: another host's layout (from the store), members moved by hand, a clone two groups record (`parents`: `group -C INNER add CLONE` makes the outer one let it go), Claude Code project folders whose place is gone (with the `doctor --fix` that carries one when a single clone has its name), places named in `dots.group.mentions` (not a workspace folder the manifest can clone, nor a line saying `group doctor: ignore`), groups with no registry entry; each finding a block with the command that would fix it, coloured on a terminal; exit 1 when something is found |
-| `group doctor --fix [-n] [--no-claude] [--merge-claude] [--sessions-closed]` | what `move` would have done, for a repository moved by hand: rewrites the places in the `dots.group.rewrite` directories (the old place comes from the manifest, not from names) and carries the Claude Code folders (where exactly one clone has the name of the directory they were kept for), then reports what is left; with `-n` only says and shows what it would do |
+| `group doctor [--json] [--prose] [--only KIND,...] [--color=WHEN]` | read-only: what no longer matches where repositories are: another host's layout (from the store; a group another host names differently, with the command that follows when the store's history says it was renamed), members moved by hand, a clone two groups record (`parents`: `group -C INNER add CLONE` makes the outer one let it go), Claude Code project folders whose place is gone (with the `doctor --fix` that carries one when a single clone has its name), places named in `dots.group.mentions` (not a workspace folder the manifest can clone, nor a line saying `group doctor: ignore`), a manifest url that names another repository than the clone at its key does (renamed), a `rebuild` alias that names a place that is gone (`rebuild`), groups with no registry entry; with `--prose`, the text in `dots.group.prose` that is meant to be true now and names a place a repository has left (`prose`: see "Prose and the rebuild helper"); each finding a block with the command that would fix it, coloured on a terminal; exit 1 when something is found |
+| `group doctor --fix [-n] [--no-claude] [--merge-claude] [--sessions-closed]` | what `move` would have done, for a repository moved by hand: rewrites the places in the `dots.group.rewrite` directories (the old place comes from the manifest, not from names), makes the manifest's urls follow the clones' origins (a repository renamed), and carries the Claude Code folders (where exactly one clone has the name of the directory they were kept for), then reports what is left; with `-n` only says and shows what it would do |
 | `group push \| pull \| fetch` | the whole group through `repos --only`: everything checked out under it, what its references point at, and the groups that hold those (they record the pushed heads) |
 
 Every command that changes something takes `-n`/`--dry-run`, commits what it changes (one commit per repository, of
@@ -69,12 +69,17 @@ operation is left alone. Run again after an interruption, a command skips what i
 ## Things to know
 
 - **Moving a repository changes its path**: `move` repairs worktrees and says so for `direnv`, rewrites the files in
-  `dots.group.rewrite` and carries its Claude Code folders (both below), and lists the lines in `dots.group.mentions`
-  (hosts, the devlog registry, what is left of the workspaces) that still name the old place; anything else keyed by
-  the path needs updating by hand. `group doctor` finds what is left.
+  `dots.group.rewrite` and carries its Claude Code folders (both below), lists the lines in `dots.group.mentions`
+  (hosts, the devlog registry, what is left of the workspaces) that still name the old place, and counts the pages of
+  `dots.group.prose` that do (below); anything else keyed by the path needs updating by hand. `group doctor` finds what
+  is left.
 - **On another host**, `group doctor` reads the other hosts' files in the store (each records where its groups are)
   and says what to clone, move or select to match, outermost group first. Move a member's old clone in before
   `sync`, or the sync clones a second copy. A group with no remote cannot come over: publish it first.
+  A group another host names differently (it was renamed there: `group rename` commits `OLD is NEW now` to the store)
+  is told apart from two different repositories by that history: `doctor` then gives the `remote set-url` and the
+  `group record` that makes this host follow (`record` replaces the section the group had under its old name), or says
+  that the other host has not followed this host's rename yet. Without that history it says the two names and no command.
 - **Deleting a group's directory deletes its members**, unpushed work included. `drop` and `remove --drop` check
   first; a plain `rm` does not.
 - **Pushing a group can commit to another**: a reference's home group records the referenced repository's new head.
@@ -110,7 +115,12 @@ follows `cloakaml`.
   pushed, a host that has not moved its clones has workspaces that name places it does not have: its `group doctor`
   says what to move; move there, then pull the repository.
 - `add` of a clone from elsewhere and `remove --to` move clones too and do not rewrite: `doctor --fix` mends those.
-- Not rewritten, only listed (`mentions`): hosts' `.nix` files, the registry and prose, which are read by a person.
+- **A renamed repository's manifest url** follows the clone's origin: `doctor` reports a `repos` key whose clone has an
+  origin that names another repository than the url does (compared as GitHub does, case aside), and `doctor --fix`
+  rewrites that one value, keeping the url's form and its `.git`, in a commit of its own (`-n` shows the line). The same
+  refusals as the places: not a repository, on no branch, a manifest with uncommitted changes.
+- Not rewritten, only listed (`mentions`): hosts' `.nix` files and the registry, which are read by a person; and prose
+  (`dots.group.prose`, below), which is only ever read.
 
 ## Claude Code's project folders
 
@@ -145,3 +155,32 @@ directory is `$GROUP_CLAUDE_DIR`, else `$CLAUDE_CONFIG_DIR`, else `~/.claude`.)
   that folder.
 - **Other hosts** have their own `~/.claude`: run `group doctor --fix` there after moving the clones.
 - **Not carried:** the text of memory notes and sessions (a note that quotes a path is yours to edit).
+
+## Prose and the rebuild helper
+
+`dots.group.prose` lists files and directories of text (Markdown and plain text files; an entry may hold `*`, as
+`~/.claude/projects/*/memory`): a devlog, the notes Claude Code keeps per project. They name repositories by their place,
+and most of that is history. `group doctor --prose` (or `--only prose`) reads them and lists only what is meant to be true
+now **and** names a path under the repos root whose repository is gone from there and cloned elsewhere under the same
+name (so a finished worktree, a GitHub name and a file a repository no longer has are not reported). `index.md` pages
+come first. **Nothing in prose is ever rewritten**: it is read by a person, so `doctor` says where, and the line is
+edited by hand.
+
+What is history is decided by the page's structure, never by a marker put in it:
+
+- a heading with a date in it (`2026-12-03`), and what is under it, up to the next heading of the same or a higher level;
+- a paragraph, list item or table row whose first words are a date (and what carries on from it, up to the next blank
+  line or the next list item);
+- a line with a date before the place on it ("on 2026-11-25 the user said ...");
+- a line that says `group doctor: ignore`, for the history this does not see.
+
+A `#` line inside a code fence is not a heading, and front matter is read like any other lines. On the author's devlog and
+memory notes (2026-12-10), the `mentions` scan found 79 things (finished worktrees, repos IDs, removed repositories,
+history); `--prose` found 17 lines that are meant to be true now.
+
+`move` counts, for the place it left, the pages of `dots.group.prose` that still name it (by line: how many are current-state
+text, how many dated history) and lists the current-state lines. It also reads the `rebuild` aliases from the shell file
+home-manager makes (`$GROUP_ZSHRC`, else `~/.zshrc`): `dots.rebuild` writes them at each switch with the checkouts' paths
+baked in, so after a move the alias in use still names the old place and the first rebuild cannot find its way (it is
+mended only by the switch it is needed for). When an alias names the old place, `move` prints the alias's command with the
+new place in it, to type by hand once, and `doctor` (kind `rebuild`) does the same for a repository moved by hand.
