@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
-# Behaviour of the `group doctor` kind `gitfile`, under a throwaway $HOME and with
-# real repositories: a clone whose `.git` is a file (a submodule git absorbed into its
+# Behaviour of two `group doctor` kinds that look at what git itself says, under a
+# throwaway $HOME and with real repositories:
+#
+# gitfile: a clone whose `.git` is a file (a submodule git absorbed into its
 # superproject, a linked worktree) that points at a gitdir that is not there, so
 # that git cannot read it. `doctor` reports it; `doctor --fix` writes the relative
 # path of the one directory above it that has `.git/modules/<its name>` (nested
 # names too), or runs `git worktree repair` from the clone that lists the
 # worktree; never guesses (none, or several, are said and left), checks that git
 # reads the clone afterwards and otherwise puts the file back; -n writes nothing.
+#
+# halfgroup: a repository named like a group (dots.group.publishPrefix) that holds
+# submodules not kept like clones, the state `demos` was in; any other repository
+# with submodules is quiet, and so is everything while no prefix is set.
 #
 # Run by checks/group.nix (group, repos, git and jq on PATH); run by hand the same
 # way.
@@ -87,7 +93,7 @@ git -C "$store" commit -q --allow-empty -m start
 export REPOS_ROOT=$HOME/git REPOS_OWNERS='["o"]' REPOS_NESTED_OWNERS='["o"]'
 export GROUP_STORE=$store GROUP_STORE_FILE='{host}/groups.conf' GROUP_HOST=lap
 export GROUP_REPOS_ROOT=$HOME/git GROUP_REPOS=repos
-export GROUP_CLAUDE_DIR=$root/claude GROUP_MENTIONS="" GROUP_REGISTRY="" GROUP_REWRITE="" GROUP_PROSE=""
+export GROUP_CLAUDE_DIR=$root/claude GROUP_MENTIONS="" GROUP_REGISTRY="" GROUP_REWRITE="" GROUP_PROSE="" GROUP_PUBLISH_PREFIX=group-
 export GROUP_CLAUDE_JSON=$root/none.json
 
 # --- gitfile: a healthy submodule says nothing.
@@ -171,7 +177,44 @@ check "worktree: -n says the command, changes nothing" [ "$code" -eq 0 ] '&&' ha
 run group doctor --fix --only gitfile
 check "worktree: --fix repairs it, git reads it, the report is of what is left" [ "$code" -eq 0 ] '&&' gitok "$G/wrepo-wt" '&&' hasre '^  → git -C ~/git/o/wrepo2 worktree repair: git reads it now \(it said: gitdir: ' '&&' hasf 'nothing out of place'
 
-# --- usage.
+# --- halfgroup: a repository named like a group that holds ordinary submodules.
+withsubs group-half sub sub2
+git clone -q --recurse-submodules "$R/group-half.git" "$G/half"
+run group doctor --json --only halfgroup
+check "halfgroup: a group- repository with submodules not kept like clones is reported, with each add" [ "$code" -eq 1 ] '&&' [ "$(jq -r '.findings | length' <<<"$out")" -eq 1 ] '&&' \
+  [ "$(jq -r '.findings[0].kind + "|" + .findings[0].place' <<<"$out")" = "halfgroup|~/git/o/half" ] '&&' \
+  [ "$(jq -r '.findings[0].what' <<<"$out")" = "named like a group (remotes/group-half), but it holds submodules that are not kept like clones: sub, sub2; group leaves them out of status, record and doctor" ] '&&' \
+  [ "$(jq -r '.findings[0].hint' <<<"$out")" = "group -C ~/git/o/half add ~/git/o/half/sub && group -C ~/git/o/half add ~/git/o/half/sub2" ]
+# Quiet: the same submodules in a repository that is not named like a group (the
+# other four of the author's), a group- repository whose members are kept like clones.
+withsubs plain sub
+git clone -q "$R/plain.git" "$G/plain"
+remote group-ok
+git -C "$root/seed-group-ok" submodule add -q "$R/m3.git" m 2>/dev/null
+git -C "$root/seed-group-ok" config -f .gitmodules submodule.m.ignore all
+git -C "$root/seed-group-ok" config -f .gitmodules submodule.m.update none
+git -C "$root/seed-group-ok" add -A
+git -C "$root/seed-group-ok" commit -q -m "member kept like a clone"
+git -C "$root/seed-group-ok" push -q origin main
+git clone -q "$R/group-ok.git" "$G/ok"
+run group doctor --json --only halfgroup
+check "halfgroup: a repository not named like a group, and a group with its members kept, are quiet" [ "$(jq -r '[.findings[].place] | join(",")' <<<"$out")" = "~/git/o/half" ]
+run env GROUP_PUBLISH_PREFIX= group doctor --only halfgroup
+check "halfgroup: with no prefix set it is inert" [ "$code" -eq 0 ] '&&' hasf 'nothing out of place'
+# One of two kept: only the other is named.
+git -C "$G/half" config -f .gitmodules submodule.sub.ignore all
+git -C "$G/half" config -f .gitmodules submodule.sub.update none
+run group doctor --json --only halfgroup
+check "halfgroup: a member kept like a clone is not named, the other still is" [ "$(jq -r '.findings[0].what' <<<"$out")" = "named like a group (remotes/group-half), but it holds submodules that are not kept like clones: sub2; group leaves them out of status, record and doctor" ] '&&' \
+  [ "$(jq -r '.findings[0].hint' <<<"$out")" = "group -C ~/git/o/half add ~/git/o/half/sub2" ]
+git -C "$G/half" checkout -q -- .gitmodules
+# The command the report names does what it says.
+run group -C "$G/half" add "$G/half/sub"
+run group -C "$G/half" add "$G/half/sub2"
+run group doctor --only halfgroup
+check "halfgroup: after the add it names, the repository is a group and the report is empty" [ "$code" -eq 0 ] '&&' hasf 'nothing out of place'
+
+# --- usage: the new kinds are parts doctor knows.
 run group doctor --only nonsense
 check "usage: an unknown part runs nothing and finds nothing" [ "$code" -eq 0 ] '&&' hasf 'nothing out of place'
 

@@ -4028,6 +4028,32 @@ doctor_fix_gitfile() {
   return "$status"
 }
 
+# A repository named like a group (the prefix `publish` puts before a group's
+# folder name, dots.group.publishPrefix) is one the tool made as a group. When it
+# holds submodules that are not kept like clones, it is half converted: `group`
+# leaves it out of everything group-shaped (status, record, doctor), which is how
+# `demos` stayed unrecorded. Any other repository that holds submodules is a
+# member or an ordinary repository with submodules: nothing is said of it. Inert
+# when no prefix is set.
+doctor_halfgroup() {
+  local d k name path left cmds
+  [ -n "$publish_prefix" ] || return 0
+  for d in "${clone_dirs[@]}"; do
+    k=${clone_key[$d]:-}
+    case ${k#*/} in "$publish_prefix"*) ;; *) continue ;; esac
+    [ -f "$d/.gitmodules" ] || continue
+    left="" cmds=""
+    while IFS=$'\t' read -r name path; do
+      [ -n "$name" ] || continue
+      kept "$d" "$name" && continue
+      left+="${left:+, }$path"
+      cmds+="${cmds:+ && }group -C $(tilde "$d") add $(tilde "$d/$path")"
+    done < <(members "$d")
+    [ -n "$left" ] || continue
+    finding halfgroup "$(tilde "$d")" "named like a group ($k), but it holds submodules that are not kept like clones: $left; group leaves them out of status, record and doctor" "$cmds"
+  done
+}
+
 # Claude Code's project folders: the directory each was kept for, as the
 # newest session in it recorded (the folder's own name is lossy: every
 # character but a letter or a digit becomes -).
@@ -4574,7 +4600,7 @@ doctor_print() {
   jq -r --arg e "$e" --arg n "$n" '
     def c($code): if $e == "" then "" else $e + "[" + $code + "m" end;
     def off: c("0");
-    def kindc: {layout: "1;35", carry: "1;35", member: "1;34", parents: "1;34", claude: "1;34", claudejson: "1;34", gitfile: "1;35", mention: "1;33", rebuild: "1;33", prose: "1;33", registry: "1;31"}[.] // "1";
+    def kindc: {layout: "1;35", carry: "1;35", member: "1;34", parents: "1;34", claude: "1;34", claudejson: "1;34", gitfile: "1;35", halfgroup: "1;31", mention: "1;33", rebuild: "1;33", prose: "1;33", registry: "1;31"}[.] // "1";
     def paths: if $e == "" then . else gsub("(?<s>^|[ (])(?<p>~?/[^ ,;()]*[^ ,;().:])"; .s + c("36") + .p + off) end;
     (map(
       (.kind as $k | c($k | kindc) + $k + off) + "  " + c("1") + .place + off + "\n"
@@ -4624,7 +4650,7 @@ doctor_cmd() {
   elif [ "$fix" = true ]; then
     echo "nothing to mend in $only: --fix mends the places in the rewrite directories (mentions), Claude's folders (claude), the keys of ~/.claude.json (claudejson) and a gitfile that points nowhere (gitfile)"
   fi
-  for part in layout members parents gitfile claude claudejson mentions rebuild prose registry; do
+  for part in layout members parents gitfile halfgroup claude claudejson mentions rebuild prose registry; do
     [[ -z $only || ",$only," == *",$part,"* ]] || continue
     # The text is read when asked for: most of what is in it is history.
     [ "$part" != prose ] || [ "$prose" = true ] || [[ ",$only," == *",prose,"* ]] || continue
