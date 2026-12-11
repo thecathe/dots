@@ -2,10 +2,10 @@
 # in checks/group.nix build the very same script. What the package was built
 # with travels as GROUP_DEFAULT_* (the store, the file in it, the host, the
 # `repos` to call, its root, the places `move` searches for the old path, and
-# the devlog registry `doctor` reads, the prefix `publish` gives a group's
-# repository, the directories `move` and `doctor --fix` rewrite, the text
-# `doctor --prose` reads); the same names without DEFAULT_ in the environment
-# override.
+# the devlog registry `doctor` reads and `publish` adds to, the prefix
+# `publish` gives a group's repository, the directories `move` and
+# `doctor --fix` rewrite, the text `doctor --prose` reads); the same names
+# without DEFAULT_ in the environment override.
 {
   pkgs,
   store ? null,
