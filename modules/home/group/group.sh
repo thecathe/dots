@@ -3149,6 +3149,38 @@ cj_pending_add() {
   cj_pending_drop "$1"
   line_add "$cj_pending" "$1"$'\t'"$2"
 }
+# cj_pending_prune: take off the list the pairs that nothing will ever visit, as
+# `doctor --fix` reads them (cj_found_pairs): the old place is there again (the
+# clone moved back), or the new place is gone (it moved on). The keys at the old
+# place, if any are left, are found again by `githubRepoPaths`, or are right again.
+# Said, one line each; with -n only said.
+cj_pending_prune() {
+  local old new why keep="" n=0 shown=0 list=$cj_pending
+  [ -f "$cj_pending" ] || return 0
+  while IFS=$'\t' read -r old new; do
+    [ -n "$old" ] || continue
+    if [ -e "$old" ]; then
+      why="the old place is there again"
+    elif [ ! -d "$new" ]; then
+      why="the new place is gone"
+    else
+      keep+="$old"$'\t'"$new"$'\n'
+      continue
+    fi
+    n=$((n + 1))
+    [ "$shown" -gt 0 ] || blk_head pending "$list"
+    shown=1
+    blk_line "$(tilde "$old") → $(tilde "$new"): $why"
+  done <"$cj_pending"
+  [ "$n" -gt 0 ] || return 0
+  if [ "$dry" = true ]; then
+    blk_do "would drop $n pair(s) there is nothing to do for"
+    return 0
+  fi
+  printf '%s' "$keep" >"$cj_pending"
+  [ -s "$cj_pending" ] || rm -f -- "$cj_pending"
+  blk_do "dropped $n pair(s) there is nothing to do for"
+}
 # cj_open: succeed when no Claude Code session runs anywhere (or --sessions-closed
 # says none does). Otherwise say which and fail (1), or fail (2) when the
 # registry of sessions cannot be read. The text goes under the block's head.
@@ -4394,6 +4426,7 @@ doctor_fix_claude() {
 doctor_fix_claudejson() {
   local pairs
   [ "$claude_off" = false ] || return 0
+  cj_pending_prune
   [ -f "$claude_json" ] || return 0
   pairs=$(cj_found_pairs)
   [ -n "$pairs" ] || return 0

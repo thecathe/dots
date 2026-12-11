@@ -409,6 +409,25 @@ printf '%s\t%s\n' "$O/ghost" "$M/nest-a" >"$PEND"
 run group doctor --fix --only claudejson
 check "pending: a pair that names nothing in the file is dropped from the list" [ "$code" -eq 0 ] '&&' [ ! -e "$PEND" ]
 
+# --- the pending list is pruned of the pairs nothing will visit: the old place is
+# there again, or the new one is gone; the pair that is still to do is done.
+base
+mkdir -p "$M/stale-new"
+jq --arg O "$O" '.projects += {($O + "/gone-old/x"): {lastSessionId: "in-gone-old"}}' "$CJ" >"$root/cj.tmp" && mv "$root/cj.tmp" "$CJ"
+printf '%s\t%s\n' "$O/alpha" "$M/stale-new" "$O/never-was" "$HOME/no-such-dir" "$O/gone-old" "$M/stale-new" >"$PEND"
+before=$(h)
+run group doctor --fix -n --only claudejson
+check "prune -n: names the pairs it would drop and why, changes nothing" [ "$code" -eq 0 ] '&&' [ "$(h)" = "$before" ] '&&' [ "$(wc -l <"$PEND")" -eq 3 ] '&&' \
+  hasre '^pending  ~/.cache/group/claude-json-pending$' '&&' hasre '^  ~/git/o/alpha → ~/git/o/moved/stale-new: the old place is there again$' '&&' \
+  hasre '^  ~/git/o/never-was → ~/no-such-dir: the new place is gone$' '&&' hasre '^  → would drop 2 pair\(s\) there is nothing to do for$' '&&' not hasre 'gone-old: '
+run group doctor --fix --only claudejson
+check "prune: those two are dropped from the list, the one that is still to do is done and dropped too" [ "$code" -eq 0 ] '&&' [ ! -e "$PEND" ] '&&' has_key "$M/stale-new/x" '&&' not has_key "$O/gone-old/x" '&&' \
+  hasre '^  → dropped 2 pair\(s\) there is nothing to do for$'
+printf '%s\t%s\n' "$O/alpha" "$M/stale-new" >"$PEND"
+run group doctor --fix --no-claude --only claudejson
+check "prune: --no-claude leaves the list as it is" [ "$(wc -l <"$PEND")" -eq 1 ] '&&' not hasre '^pending  '
+rm -f "$PEND"
+
 # --- the registry of sessions cannot be read: the step is left, the way said.
 base
 mkdir -p "$CL/sessions"
