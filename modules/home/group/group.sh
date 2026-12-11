@@ -10,6 +10,7 @@
 #                                        the group at DIR (default: the repository you are in),
 #                                        its members, and with -r theirs; with -a the pins of
 #                                        members not here too, from their remotes
+#                                        (a member git cannot read says so: `! git failed`)
 #   group select NAME...                 carry these members here (submodule.NAME.active = true)
 #   group deselect NAME...               do not carry them (submodule.NAME.active = false);
 #                                        a checkout that is there stays
@@ -632,14 +633,35 @@ pin_json() {
 # RECURSIVE, its members and its store state too).
 checkout_json() {
   local dir=$1 rec=$2 head detached=false dirty ahead=null behind=null counts sub=null isgroup=false storej=null
-  head=$(git -C "$dir" symbolic-ref --short -q HEAD) || {
-    detached=true
-    head=$(git -C "$dir" rev-parse --short HEAD 2>/dev/null || echo "?")
-  }
-  dirty=$(git -C "$dir" --no-optional-locks status --porcelain 2>/dev/null | grep -c . || true)
-  if counts=$(git -C "$dir" rev-list --left-right --count '@{u}...HEAD' 2>/dev/null); then
-    behind=${counts%%[[:space:]]*}
-    ahead=${counts##*[[:space:]]}
+  local out errf error="" top
+  # Is git reading a repository at DIR? When it is not (a gitfile that points
+  # nowhere, a HEAD that is garbage) it says so, or reads the one above, the
+  # group's, whose head and counts would then be taken for the member's. Such a
+  # member has no head, is not detached, and nothing can be told of it: `dirty`
+  # is `null` and `error` says why, where a count of 0 said "clean" (as `repos`
+  # did until 2026-12-11).
+  top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)
+  if [ -z "$top" ] || [ "$top" != "$(realpath -- "$dir")" ]; then
+    head="?"
+    dirty=null
+    error=$(git -C "$dir" --no-optional-locks status --porcelain 2>&1 >/dev/null | head -n 1 | sed -E 's/^(fatal|error): //')
+  else
+    head=$(git -C "$dir" symbolic-ref --short -q HEAD) || {
+      detached=true
+      head=$(git -C "$dir" rev-parse --short HEAD 2>/dev/null || echo "?")
+    }
+    errf=$(mktemp)
+    if out=$(git -C "$dir" --no-optional-locks status --porcelain 2>"$errf"); then
+      dirty=$(grep -c . <<<"$out" || true)
+    else
+      dirty=null
+      error=$(head -n 1 "$errf" | sed -E 's/^(fatal|error): //')
+    fi
+    rm -f -- "$errf"
+    if counts=$(git -C "$dir" rev-list --left-right --count '@{u}...HEAD' 2>/dev/null); then
+      behind=${counts%%[[:space:]]*}
+      ahead=${counts##*[[:space:]]}
+    fi
   fi
   if is_group "$dir"; then
     isgroup=true
@@ -648,14 +670,14 @@ checkout_json() {
       storej=$(group_store_json "$dir")
     fi
   fi
-  jq -n -c --arg head "$head" --argjson detached "$detached" --argjson dirty "$dirty" \
+  jq -n -c --arg head "$head" --argjson detached "$detached" --argjson dirty "$dirty" --arg error "$error" \
     --argjson ahead "$ahead" --argjson behind "$behind" --argjson isgroup "$isgroup" \
     --argjson members "$sub" --argjson store "$storej" \
-    '{head: $head, detached: $detached, dirty: $dirty, ahead: $ahead, behind: $behind,
-      group: $isgroup, members: $members, store: $store}'
+    '{head: $head, detached: $detached, dirty: $dirty, error: (if $error == "" then null else $error end),
+      ahead: $ahead, behind: $behind, group: $isgroup, members: $members, store: $store}'
 }
 # What a member that is not checked out has instead.
-absent_json='{"head":null,"detached":false,"dirty":0,"ahead":null,"behind":null,"group":false,"members":null,"store":null}'
+absent_json='{"head":null,"detached":false,"dirty":0,"error":null,"ahead":null,"behind":null,"group":false,"members":null,"store":null}'
 
 # member_json GROUPDIR NAME PATH RECURSIVE: one member (a submodule), as JSON.
 member_json() {
@@ -800,7 +822,7 @@ status_cmd() {
       .members[]? | (
         [ (("  " * $d) + .name), .state,
           (.head // "-"),
-          (if .kind == "reference" then "-" elif .present then (if .dirty > 0 then "\(.dirty) changed" else "clean" end) else "-" end),
+          (if .kind == "reference" then "-" elif .present then (if .dirty == null then "! git failed" + (if .error then ": \(.error)" else "" end) elif .dirty > 0 then "\(.dirty) changed" else "clean" end) else "-" end),
           (if .ahead == null then (if .present and .kind != "reference" then "no upstream" else "-" end) else "+\(.ahead) -\(.behind)" end),
           notes ] | @tsv ),
         ( rows($d + 1) );

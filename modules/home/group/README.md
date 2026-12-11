@@ -45,7 +45,7 @@ the file, so a change needs no rebuild.
 
 | Command | Does |
 |---|---|
-| `group [status] [-r] [-a] [--json]` | the tree: members, local-only members and references; with `-r` the groups under it; `-a` asks remotes about pins of members not here |
+| `group [status] [-r] [-a] [--json]` | the tree: members, local-only members and references; with `-r` the groups under it; `-a` asks remotes about pins of members not here; a member git cannot read (a `.git` file that points nowhere, a corrupt index) shows `! git failed: ...` and, in the JSON, `dirty: null` and `error`, never "clean", and has no head or counts (git would otherwise read the group above) |
 | `group select NAME...` / `deselect NAME...` | carry a member here, or not (nothing is deleted) |
 | `group sync [-r]` | clone what is selected and missing, put detached members back on their branch |
 | `group record [-r]` / `hosts` | write this machine's choice to the store (a section the file has under another key for the same place, the group's old name, is replaced) / show every host's |

@@ -156,6 +156,32 @@ out=$(group sync)
 check "sync: puts it back on its branch" has "b: was detached, now on main" '&&' \
   [ "$(git -C "$W/b" symbolic-ref --short HEAD)" = main ]
 
+# --- a member git cannot read is not "clean": dirty is null and error says why
+# (the same as `repos`); nor is it detached.
+printf 'not an index at all\n' >"$W/b/.git/index"
+json=$(group --json)
+check "status: a member with a corrupt index is dirty null, with git's first line as the error" \
+  [ "$(jqf '.members[] | select(.path == "b") | .dirty')" = null ] '&&' \
+  [ "$(jqf '.members[] | select(.path == "b") | (.error | test("index"))')" = true ] '&&' [ "$(jqf '.members[] | select(.path == "b") | .detached')" = false ]
+out=$(group)
+check "status: ...and the table says so, not clean" hasre '^  b .*! git failed: ' '&&' not hasre '^  b .* clean'
+check "status: ...a member that is not here has error null" [ "$(jqf '.members[] | select(.path == "c") | .error')" = null ]
+rm -f "$W/b/.git/index"
+git -C "$W/b" reset -q
+json=$(group --json)
+check "status: its index mended, it is clean again, error null" [ "$(jqf '.members[] | select(.path == "b") | [.dirty, .error] | map(tostring) | join(",")')" = "0,null" ]
+cp "$W/b/.git/HEAD" "$root/b-HEAD"
+printf 'garbage\n' >"$W/b/.git/HEAD"
+json=$(group --json)
+check "status: a member git cannot open at all (git then reads the group above) has no head or counts of the group's, is not detached, and says why" \
+  [ "$(jqf '.members[] | select(.path == "b") | [.head, .detached, .dirty, .ahead, .behind] | map(tostring) | join(",")')" = "?,false,null,null,null" ] '&&' \
+  [ "$(jqf '.members[] | select(.path == "b") | .error | length > 0')" = true ]
+out=$(group)
+check "status: ...and its table row does not call it detached" hasre '^  b .*! git failed: ' '&&' not hasre '^  b .*detached'
+cp "$root/b-HEAD" "$W/b/.git/HEAD"
+json=$(group --json)
+check "status: HEAD put back, it is as it was" [ "$(jqf '.members[] | select(.path == "b") | [.head, .dirty] | map(tostring) | join(",")')" = "main,0" ]
+
 # --- a group inside a group.
 group select a/x >/dev/null 2>&1
 check "select through a member that is not here is exit 2" [ $? -eq 2 ]
