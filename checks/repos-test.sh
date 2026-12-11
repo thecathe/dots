@@ -47,6 +47,7 @@ check() {
 not() { ! "$@"; }
 # has LINE: whether the last output ($out) has exactly that line
 has() { grep -qx -- "$1" <<<"$out"; }
+hasre() { grep -qE -- "$1" <<<"$out"; } # hasre REGEX: a line of the last output matches
 # field ID JQ-EXPR: that field of the repository ID in the last status
 field() { jq -r --arg id "$1" ".repos[] | select(.id == \$id) | $2" <<<"$json"; }
 is() { [ "$(field "$1" "$2")" = "$3" ]; }
@@ -1007,6 +1008,49 @@ kb repos push --only >/dev/null 2>&1
 check "push --only with nothing named is usage (64)" [ $? -eq 64 ]
 kb repos fetch --only "$root/nowhere" >/dev/null 2>&1
 check "a directory that is not a repository is exit 2" [ $? -eq 2 ]
+
+# --- a repository git cannot read is not "clean": `dirty` is null and `error` says
+# why (a corrupt index; a superproject with a submodule whose gitfile points
+# nowhere, where `git status` exits 128 and `git submodule foreach` lists none of
+# its submodules). The ones git reads are as they were; the table says `! git
+# failed`; branch-switch refuses it, naming the reason.
+git config --global protocol.file.allow always
+ku() { REPOS_ROOT=$root/unreadable REPOS_OWNERS='["u"]' REPOS_NESTED_OWNERS='["u"]' REPOS_EXCLUDE='[]' REPOS_INTEGRATION='{}' "$@"; }
+U=$root/unreadable/u
+mkdir -p "$U"
+git init -q "$U/ok"
+commit "$U/ok" f 1 "ok: one"
+git init -q "$U/corrupt"
+commit "$U/corrupt" f 1 "corrupt: one"
+git -C "$U/corrupt" switch -q -c topic
+git -C "$U/corrupt" switch -q main
+printf 'not an index at all\n' >"$U/corrupt/.git/index"
+git init -q "$root/unreadable-sub"
+commit "$root/unreadable-sub" f 1 "sub: one"
+git init -q "$U/sup"
+commit "$U/sup" f 1 "sup: one"
+git -C "$U/sup" submodule add -q "$root/unreadable-sub" artifacts 2>/dev/null
+git -C "$U/sup" commit -q -m "sup: a submodule"
+json=$(ku repos --json)
+check "unreadable: a clean repository has an error of null" is u/ok .dirty 0 '&&' is u/ok .error null
+check "unreadable: a corrupt index is dirty null, with git's own first line as the error" is u/corrupt .dirty null '&&' \
+  jq -e '.repos[] | select(.id == "u/corrupt") | .error | test("index")' <<<"$json"
+check "unreadable: a healthy superproject with its submodule is clean, and lists it" is u/sup .dirty 0 '&&' is u/sup .error null '&&' listed u/sup/artifacts
+printf 'gitdir: /gone/before/u/sup/.git/modules/artifacts\n' >"$U/sup/artifacts/.git"
+json=$(ku repos --json)
+check "unreadable: a submodule whose gitfile points nowhere makes its superproject dirty null (it was 0, clean)" json_ok '&&' is u/sup .dirty null '&&' \
+  jq -e '.repos[] | select(.id == "u/sup") | .error | test("artifacts")' <<<"$json" '&&' not listed u/sup/artifacts
+out=$(ku repos)
+check "unreadable: the table says so, and still says clean of the one git reads" hasre '^u/corrupt +.*! git failed: ' '&&' hasre '^u/sup +.*! git failed: ' '&&' hasre '^u/ok +.* clean'
+out=$(ku repos branch-switch u/corrupt topic 2>&1)
+code=$?
+check "unreadable: branch-switch refuses it, naming the reason (exit 3)" [ "$code" -eq 3 ] '&&' hasre '^u/corrupt: git cannot read it: ' '&&' [ "$(git -C "$U/corrupt" symbolic-ref --short HEAD)" = main ]
+json=$(REPOS_GIT_TIMEOUT=0.001 ku repos --json)
+check "unreadable: git that does not answer in time is dirty null too, the time said" is u/ok .dirty null '&&' is u/ok .error "git did not answer within 0.001 seconds"
+json=$(ku repos --json)
+check "unreadable: and with time enough it is clean again" is u/ok .dirty 0 '&&' is u/ok .error null
+out=$(ku repos branch-switch u/ok main 2>&1)
+check "unreadable: a repository git reads is switched as before" [ "$?" -eq 0 ]
 
 repos nonsense >/dev/null 2>&1
 check "unknown command is usage (64)" [ $? -eq 64 ]

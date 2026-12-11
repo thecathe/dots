@@ -80,7 +80,10 @@
 # Per repository: the branch (or the detached commit), the integration branch
 # (REPOS_INTEGRATION, a JSON map of ID to branch; else main, else master, else
 # the current branch), the upstream and how far ahead and behind it HEAD is,
-# the number of changed paths, an operation in progress (merge, rebase, ...),
+# the number of changed paths (`null`, with the first line of what git said as
+# `error`, when git could not read the repository: a gitfile that points
+# nowhere, a corrupt index, a timeout; the table says `! git failed: ...`, and
+# a count of 0 would have said "clean"), an operation in progress (merge, rebase, ...),
 # when the last fetch was, every local branch (with whether it is merged into
 # the integration branch, how many commits it has beyond it, and whether its
 # upstream is gone), and every worktree. Nothing here talks to a remote except
@@ -175,6 +178,9 @@ EOF
 export GIT_TERMINAL_PROMPT=0
 export GIT_SSH_COMMAND=${GIT_SSH_COMMAND:-"ssh -o BatchMode=yes"}
 
+# How long git may take to list the changed paths of one repository (REPOS_GIT_TIMEOUT,
+# seconds; the checks make it short).
+git_timeout=${REPOS_GIT_TIMEOUT:-20}
 # dirty_count DIR: the changed paths of a worktree, as `git status` counts
 # them: staged, changed in the worktree, unmerged, untracked (an untracked
 # directory once). Not `git status --porcelain` itself: git compares sizes
@@ -182,14 +188,35 @@ export GIT_SSH_COMMAND=${GIT_SSH_COMMAND:-"ssh -o BatchMode=yes"}
 # the index's even when its cleaned content is the same (dots' DMS
 # settings.json: `git diff` is empty, `git status` says M until a `git add`),
 # and the menu then hid the pull of a tree with nothing in it. `git diff`
-# compares the cleaned content.
+# compares the cleaned content. `null` instead of a number when git itself
+# failed (a gitfile that points nowhere, a corrupt index, the timeout): a count
+# of 0 there said "clean" for a repository nothing could be said of.
 dirty_count() {
-  local d=$1
+  local d=$1 t rc=0
+  t=$(mktemp) || {
+    echo null
+    return
+  }
   {
-    timeout 20 git -C "$d" --no-optional-locks diff --name-only -z
-    timeout 20 git -C "$d" --no-optional-locks diff --cached --name-only -z
-    timeout 20 git -C "$d" --no-optional-locks ls-files -z --others --exclude-standard --directory --no-empty-directory
-  } 2>/dev/null | sort -zu | tr -cd '\0' | wc -c
+    timeout "$git_timeout" git -C "$d" --no-optional-locks diff --name-only -z &&
+      timeout "$git_timeout" git -C "$d" --no-optional-locks diff --cached --name-only -z &&
+      timeout "$git_timeout" git -C "$d" --no-optional-locks ls-files -z --others --exclude-standard --directory --no-empty-directory
+  } >"$t" 2>/dev/null || rc=$?
+  if [ "$rc" -ne 0 ]; then echo null; else sort -zu <"$t" | tr -cd '\0' | wc -c; fi
+  rm -f -- "$t"
+}
+# dirty_error DIR: why dirty_count said `null`: the first line of what git said (a
+# timeout is said as such), for the repository `repos` could not read.
+dirty_error() {
+  local msg rc=0
+  msg=$(timeout "$git_timeout" git -C "$1" --no-optional-locks status --porcelain 2>&1 >/dev/null) || rc=$?
+  if [ "$rc" -eq 124 ]; then
+    echo "git did not answer within $git_timeout seconds"
+  elif [ -n "$msg" ]; then
+    head -n 1 <<<"$msg" | sed -E 's/^(fatal|error): //'
+  else
+    echo "git could not list the changed paths"
+  fi
 }
 
 # The directory of ID, or exit 2.
@@ -533,8 +560,9 @@ describe() {
     fi
   fi
 
-  local dirty
+  local dirty error=""
   dirty=$(dirty_count "$dir")
+  [ "$dirty" != null ] || error=$(dirty_error "$dir")
 
   # Paths inside .git, absolute: this runs from another directory.
   gitpath() { g rev-parse --path-format=absolute --git-path "$1"; }
@@ -621,7 +649,7 @@ describe() {
   jq -n -c \
     --arg id "$id" --arg parent "$parent_id" --arg path "$dir" --arg branch "$branch" --argjson detached "$detached" \
     --arg integration "$integration" --arg upstream "$upstream" --arg remote "$remote" \
-    --argjson ahead "$ahead" --argjson behind "$behind" --argjson dirty "$dirty" \
+    --argjson ahead "$ahead" --argjson behind "$behind" --argjson dirty "$dirty" --arg error "$error" \
     --argjson fetched "$fetched" --argjson operation "$operation" \
     --argjson branches "$branches" --argjson worktrees "$worktrees" '{
       id: $id,
@@ -637,6 +665,7 @@ describe() {
       ahead: $ahead,
       behind: $behind,
       dirty: $dirty,
+      error: (if $error == "" then null else $error end),
       operation: $operation,
       fetched: $fetched,
       branches: $branches,
@@ -669,7 +698,7 @@ status_table() {
     [ .id,
       (.branch + (if .detached then " (detached)" else "" end)),
       (if .upstream == null then "no upstream" else "+" + (.ahead|num) + " -" + (.behind|num) end),
-      (if .dirty > 0 then (.dirty|tostring) + " changed" else "clean" end),
+      (if .error then "! git failed: " + .error elif .dirty > 0 then (.dirty|tostring) + " changed" else "clean" end),
       (if .unmerged > 0 then (.unmerged|tostring) + " unmerged" else "" end),
       (if (.worktrees|length) > 2 then ((.worktrees|length) - 1 | tostring) + " worktrees"
        elif (.worktrees|length) == 2 then "1 worktree" else "" end),
@@ -969,7 +998,12 @@ case $cmd in
   branch-switch)
     [ $# -eq 3 ] || usage
     dir=$(repo_dir "$2")
-    [ "$(dirty_count "$dir")" -eq 0 ] || {
+    n=$(dirty_count "$dir")
+    [ "$n" != null ] || {
+      echo "$2: git cannot read it: $(dirty_error "$dir")"
+      exit 3
+    }
+    [ "$n" -eq 0 ] || {
       echo "$2 has uncommitted changes"
       exit 3
     }
