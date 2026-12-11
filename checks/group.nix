@@ -23,6 +23,12 @@
 # group-claude: what they do with Claude Code's project folders (rename, merge,
 # the open-session check, against real processes) under a throwaway $HOME and a
 # throwaway Claude directory.
+#
+# group-claudejson: what they do with Claude Code's own ~/.claude.json (its
+# `projects` keys and `githubRepoPaths` lists follow, nothing else changes, no value
+# is printed; left for an open session or a key at the new place, merged with
+# --merge-claude, found for a hand move by the clone's name) under a throwaway
+# $HOME.
 {inputs}: let
   pkgs = inputs.nixpkgs.legacyPackages.x86_64-linux;
   group = import ../modules/home/group/package.nix {inherit pkgs;};
@@ -46,6 +52,10 @@ in {
   '';
   group-claude = pkgs.runCommand "group-claude-behaviour" {nativeBuildInputs = [group repos pkgs.git pkgs.jq];} ''
     bash ${./group-claude-test.sh}
+    touch $out
+  '';
+  group-claudejson = pkgs.runCommand "group-claudejson-behaviour" {nativeBuildInputs = [group repos pkgs.git pkgs.jq];} ''
+    bash ${./group-claudejson-test.sh}
     touch $out
   '';
 }
