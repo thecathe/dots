@@ -58,4 +58,8 @@ in {
     bash ${./group-claudejson-test.sh}
     touch $out
   '';
+  group-doctor-git = pkgs.runCommand "group-doctor-git-behaviour" {nativeBuildInputs = [group repos pkgs.git pkgs.jq];} ''
+    bash ${./group-doctor-git-test.sh}
+    touch $out
+  '';
 }
