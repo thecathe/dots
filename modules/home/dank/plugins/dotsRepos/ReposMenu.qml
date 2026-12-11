@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import qs.Common
 import qs.Modules.Plugins
@@ -234,7 +235,7 @@ PluginComponent {
     // with a clean tree. Nothing while an operation is in progress.
     function branchActions(repo, b) {
         const out = [];
-        const clean = (repo.dirty || 0) === 0 && !repo.operation;
+        const clean = !failed(repo) && (repo.dirty || 0) === 0 && !repo.operation;
         const hasUpstream = b.upstream !== null && b.upstream !== undefined && !b.gone;
         if (!hasUpstream && repo.remote)
             out.push({ key: "publish", label: "Publish", icon: "cloud_upload" });
@@ -289,12 +290,25 @@ PluginComponent {
         return out;
     }
 
+    // A repository git could not read (`error` is set, `dirty` is null: a .git file that points
+    // nowhere, a corrupt index, a timeout). It is not "clean": nothing can be told of it. Shown
+    // as an empty set in pink, with the reason in a tooltip; refined with the widget overhaul.
+    readonly property color failedColor: "#ff79c6"
+    function failed(r) {
+        return r.error !== null && r.error !== undefined && r.error !== "";
+    }
+    function failedTip(r) {
+        return "git cannot read this repository:\n" + r.error + "\n\nIts changes, branches and what is ahead or behind cannot be told, so it is not clean. If a submodule's .git file points nowhere, `group doctor` names the fix.";
+    }
+
     // What the row says on the right, and in which colour.
     function needsAttention(r) {
-        return r.operation !== null || (r.behind || 0) > 0 || r.detached === true;
+        return failed(r) || r.operation !== null || (r.behind || 0) > 0 || r.detached === true;
     }
     function summary(r) {
         const parts = [];
+        if (failed(r))
+            return "∅ git failed";
         if (pullRefused[r.id] !== undefined)
             parts.push("not pulled");
         if (pushRefused[r.id] !== undefined)
@@ -317,6 +331,8 @@ PluginComponent {
         return parts.length > 0 ? parts.join(" · ") : "clean";
     }
     function tint(r) {
+        if (failed(r))
+            return failedColor;
         if (needsAttention(r))
             return Theme.error;
         if ((r.dirty || 0) > 0 || (r.ahead || 0) > 0 || (r.unmerged || 0) > 0 || r.upstream === null)
@@ -329,8 +345,12 @@ PluginComponent {
     // its upstream, as of the last fetch of each repository. "merged" counts the
     // repositories that have a merged branch the menu would offer to delete.
     function overviewOf(list) {
-        const o = { total: list.length, upToDate: 0, behind: 0, ahead: 0, merged: 0, dirty: 0, unmerged: 0, noUpstream: 0, stuck: 0 };
+        const o = { total: list.length, upToDate: 0, behind: 0, ahead: 0, merged: 0, dirty: 0, unmerged: 0, noUpstream: 0, stuck: 0, unreadable: 0 };
         for (const r of list) {
+            if (failed(r)) {
+                o.unreadable++;
+                continue;
+            }
             if (r.upstream === null || r.upstream === undefined)
                 o.noUpstream++;
             else if ((r.ahead || 0) === 0 && (r.behind || 0) === 0)
@@ -361,7 +381,8 @@ PluginComponent {
         { key: "dirty", icon: "edit", phrase: "with changes", color: Theme.warning },
         { key: "unmerged", icon: "fork_right", phrase: "with unmerged branches", color: Theme.warning },
         { key: "noUpstream", icon: "cloud_off", phrase: "without an upstream", color: Theme.warning },
-        { key: "stuck", icon: "error", phrase: "mid-operation or detached", color: Theme.error }
+        { key: "stuck", icon: "error", phrase: "mid-operation or detached", color: Theme.error },
+        { key: "unreadable", icon: "block", phrase: "git cannot read", color: failedColor }
     ]
     // Only the buckets that are not empty, but always "up to date".
     readonly property var overviewChips: overviewKinds.filter(k => k.always === true || overview[k.key] > 0).map(k => ({
@@ -659,6 +680,7 @@ PluginComponent {
                             readonly property bool firstOfOwner: index === 0 || root.repos[index - 1].owner !== modelData.owner
                             readonly property string summaryText: root.busy === "fetch:" + modelData.id ? "fetching…" : root.summary(modelData)
                             readonly property color tint: root.tint(modelData)
+                            readonly property bool failed: root.failed(modelData)
                             readonly property var linkedWorktrees: (modelData.worktrees || []).filter(w => !w.main)
 
                             // A Repeater evaluates a delegate once before it has a parent.
@@ -682,6 +704,11 @@ PluginComponent {
                                 height: 44
                                 radius: Theme.cornerRadius
                                 color: area.containsMouse || item.isOpen ? Theme.primaryHover : "transparent"
+
+                                // What git said, for a repository it could not read.
+                                ToolTip.visible: area.containsMouse && item.failed
+                                ToolTip.delay: 300
+                                ToolTip.text: item.failed ? root.failedTip(item.modelData) : ""
 
                                 // Three columns, the same on every row: the name, the branch and the
                                 // status each get a fixed share of the row (root.colNameShare,

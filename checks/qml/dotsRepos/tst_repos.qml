@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import qs.Common
+import QtQuick.Controls
 import qs.Services
 
 TestCase {
@@ -676,5 +677,69 @@ TestCase {
         Proc.statusOut = JSON.stringify(status);
         plugin.refresh(); wait(30);
         compare(ToastService.errors.length, 0);
+    }
+
+    // A repository git could not read (dirty null, an error): not clean.
+    readonly property var failedRepo: ({
+        id: "me/broken", owner: "me", name: "broken", path: "/g/me/broken", branch: "", detached: false,
+        integration: "main", upstream: null, remote: "origin", ahead: null, behind: null, dirty: null,
+        error: ".git/index: index file smaller than expected",
+        operation: null, fetched: null, unmerged: 0, branches: [], worktrees: []
+    })
+    function withFailed() {
+        const s = JSON.parse(JSON.stringify(status));
+        s.repos.push(failedRepo);
+        Proc.statusOut = JSON.stringify(s);
+        plugin.refresh(); wait(50);
+    }
+
+    function test_a_repository_git_cannot_read_is_an_empty_set_in_pink() {
+        withFailed();
+        const t = textItem("∅ git failed");
+        verify(Qt.colorEqual(t.color, "#ff79c6"), "pink, not the red of an operation or the grey of clean");
+        verify(Qt.colorEqual(plugin.failedColor, "#ff79c6"));
+        compare(texts().filter(x => x === "clean").length, 1, "only forest is clean: the unreadable one is not");
+        verify(texts().indexOf("no upstream") < 0, "nothing else is said of what git could not read");
+        compare(plugin.attention, 2, "the rebase and the unreadable one");
+        const acts = plugin.branchActions(failedRepo, { name: "x", upstream: "origin/x", gone: false, behindUpstream: 2, head: false }).map(a => a.key);
+        compare(acts.indexOf("switch"), -1, "no switch is offered in a repository git cannot read");
+        compare(acts.indexOf("pull"), -1, "nor a pull");
+    }
+
+    function test_the_overview_counts_it_apart_from_up_to_date_and_the_rest() {
+        withFailed();
+        const o = plugin.overview;
+        compare(o.unreadable, 1);
+        compare(o.total, 4);
+        compare(o.noUpstream, 0, "the unreadable one has no upstream to speak of, and is not counted as one lacking it");
+        compare(o.dirty, 1);
+        const chip = plugin.overviewChips.filter(c => c.key === "unreadable");
+        compare(chip.length, 1);
+        compare(chip[0].label, "1 git cannot read");
+        verify(Qt.colorEqual(chip[0].color, "#ff79c6"));
+        compare(plugin.overviewChips.filter(c => c.key === "unreadable").length, 1);
+    }
+
+    function test_no_unreadable_chip_while_git_reads_everything() {
+        compare(plugin.overview.unreadable, 0);
+        compare(plugin.overviewChips.filter(c => c.key === "unreadable").length, 0);
+    }
+
+    function test_its_tooltip_says_what_git_said_and_shows_only_under_the_pointer() {
+        withFailed();
+        const row = rowOf("broken");
+        verify(!row.ToolTip.visible, "not until the pointer is on it");
+        compare(row.ToolTip.text.indexOf("git cannot read this repository:\n.git/index: index file smaller than expected"), 0, row.ToolTip.text);
+        verify(row.ToolTip.text.indexOf("not clean") > 0);
+        const p = row.mapToItem(tc, 0, 0);
+        mouseMove(tc, p.x + 30, p.y + 20);
+        tryVerify(() => row.ToolTip.visible, 2000, "the pointer is on it (after the tooltip's short delay)");
+        mouseMove(tc, p.x + 30, p.y - 200);
+        tryVerify(() => !row.ToolTip.visible, 2000, "and then it is not");
+        const ok = rowOf("forest");
+        compare(ok.ToolTip.text, "", "a repository git reads has no tooltip");
+        const q = ok.mapToItem(tc, 0, 0);
+        mouseMove(tc, q.x + 30, q.y + 20); wait(500);
+        verify(!ok.ToolTip.visible, "none for it either under the pointer");
     }
 }
