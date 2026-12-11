@@ -205,7 +205,8 @@ usage: group [-C DIR] [status] [-r] [-a] [--json] the group's members, with -r t
        group doctor --fix [-n] [--no-claude] [--merge-claude] [--sessions-closed]
                                                mend what repositories moved by hand left behind: the places in
                                                the dots.group.rewrite directories, their Claude Code
-                                               folders and the keys of ~/.claude.json; then report what is left
+                                               folders, the keys of ~/.claude.json and a gitfile that
+                                               points nowhere; then report what is left
 NAME is a member's path, or its name in .gitmodules; `papers/survey-beam` goes through the member `papers`.
 The store is GROUP_STORE (dots.group.store), this host's file in it GROUP_STORE_FILE ({host}: the host,
 default hosts/{host}.conf); this host is GROUP_HOST, else its hostname.
@@ -3669,6 +3670,22 @@ group_act_cmd() { # group_act_cmd fetch|pull|push ARGS...
 #             left (a session was open, or a key at the new place); `doctor
 #             --fix` rewrites them (--merge-claude merges a key that exists at
 #             the new place), unless any session is open. No value is printed.
+#             `doctor --fix` also drops from ~/.cache/group/claude-json-pending
+#             the pairs it would never visit (the old place is there again, or
+#             the new one is gone), saying which.
+#   gitfile   a clone whose `.git` is a file (a submodule git absorbed into its
+#             superproject, a linked worktree) that points at a gitdir that is
+#             not there, so that git cannot read it; `git submodule foreach`
+#             fails for its whole superproject then, so `repos` lists none of
+#             them, and the candidates are found from each clone's .gitmodules.
+#             `doctor --fix` writes the relative path of the one directory
+#             above it that has .git/modules/<its name>, or runs `git worktree
+#             repair` from the clone that lists the worktree; none or several
+#             are said and left, and the file is put back if git still cannot
+#             read the clone
+#   halfgroup a repository named like a group (dots.group.publishPrefix) that
+#             holds submodules not kept like clones, as `demos` was; the hint is
+#             the `group add` that keeps each. Inert with no prefix set
 #   mention   a place named in one of the `mentions` files that no longer
 #             exists: a path under the repos root (absolute, ~/, $HOME/ or
 #             Nix's ${config.home.homeDirectory}/), a VS Code workspace's
@@ -3680,9 +3697,9 @@ group_act_cmd() { # group_act_cmd fetch|pull|push ARGS...
 #             clones it when the workspace is opened), and anything on a line
 #             that says `group doctor: ignore` (an example of a wrong path)
 #   registry  a group here with a remote and no entry in the devlog's registry
-# `--only KIND,...` runs those parts alone (layout, members, parents, claude,
-# claudejson, mentions, rebuild, prose, registry). Exit 0 when nothing is found,
-# 1 when something is.
+# `--only KIND,...` runs those parts alone (layout, members, parents, gitfile,
+# halfgroup, claude, claudejson, mentions, rebuild, prose, registry). Exit 0 when
+# nothing is found, 1 when something is.
 #
 # Printed for a person: one block per finding with a blank line between them,
 # each clause of `what` (joined by "; ") on a line of its own, the hint after an
