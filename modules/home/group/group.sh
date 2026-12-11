@@ -49,7 +49,9 @@
 #                                        sessions) are rewritten to the new place, one commit;
 #                                        its Claude Code folders (memory and sessions) are
 #                                        renamed, refused while a session is open there
-#                                        (--no-claude, --merge-claude, --sessions-closed); the
+#                                        (--no-claude, --merge-claude, --sessions-closed), and
+#                                        the keys of ~/.claude.json follow (left, said, while
+#                                        any session is open; doctor --fix finishes it); the
 #                                        pages in `dots.group.prose` that still name the old
 #                                        place are counted, and a `rebuild` alias that names it
 #                                        is said, with the command to type by hand once
@@ -64,12 +66,14 @@
 #   group doctor [--json] [--prose] [--only KIND,...] [--color=auto|always|never]
 #                                        what no longer matches the places repositories are in:
 #                                        another host's layout, members moved by hand, Claude
-#                                        Code's folders, the `mentions` files, the registry; with
+#                                        Code's folders and ~/.claude.json, the `mentions` files,
+#                                        the registry; with
 #                                        --prose, the text in the `prose` places too (current-state
 #                                        text that names a place a repository has left)
 #   group doctor --fix [-n]              mends what it can, then reports what is left: the places
-#                                        and the urls in the `rewrite` directories and the Claude
-#                                        Code folders, for repositories moved or renamed by hand
+#                                        and the urls in the `rewrite` directories, the Claude
+#                                        Code folders and the keys of ~/.claude.json, for
+#                                        repositories moved or renamed by hand
 #                                        (-n: only says what it would do, and reports nothing)
 #
 # The store (GROUP_STORE, `dots.group.store`) is a directory, in practice a
@@ -191,7 +195,8 @@ usage: group [-C DIR] [status] [-r] [-a] [--json] the group's members, with -r t
                                                devlog's registry is written too (--no-registry: not)
        group move [-n] [--no-claude] [--merge-claude] [--sessions-closed] [--color=WHEN] SRC DEST
                                                move a repository in, out of or between groups; the files
-                                               keyed by its place and its Claude Code folder follow
+                                               keyed by its place, its Claude Code folder and its keys in
+                                               ~/.claude.json follow (the last left while any session is open)
        group [-C DIR] rename [-n] [DIR] NAME   rename its GitHub repository; origin, .gitmodules, store follow
        group [-C DIR] push|pull|fetch [-n]     the whole group, its references and what holds them
        group doctor [--json] [--prose] [--only KIND,...] [--color=WHEN]  what no longer matches where
@@ -199,8 +204,8 @@ usage: group [-C DIR] [status] [-r] [-a] [--json] the group's members, with -r t
                                                dots.group.prose; WHEN is auto (a terminal, no NO_COLOR), always, never
        group doctor --fix [-n] [--no-claude] [--merge-claude] [--sessions-closed]
                                                mend what repositories moved by hand left behind: the places in
-                                               the dots.group.rewrite directories, and their Claude Code
-                                               folders; then report what is left
+                                               the dots.group.rewrite directories, their Claude Code
+                                               folders and the keys of ~/.claude.json; then report what is left
 NAME is a member's path, or its name in .gitmodules; `papers/survey-beam` goes through the member `papers`.
 The store is GROUP_STORE (dots.group.store), this host's file in it GROUP_STORE_FILE ({host}: the host,
 default hosts/{host}.conf); this host is GROUP_HOST, else its hostname.
@@ -3004,9 +3009,10 @@ claude_precheck() {
   [ "$rc" -eq 0 ]
 }
 # claude_after_move SRC DEST: after `move`, the folders of the clone, and of the
-# worktrees that moved with it, follow. Fails when one was left as it is.
+# worktrees that moved with it, follow, and so do the keys of ~/.claude.json
+# (see "~/.claude.json follows the move"). Fails when one was left as it is.
 claude_after_move() {
-  local olds=("$1") news=("$2") i f t c n status=0
+  local olds=("$1") news=("$2") i f t c n status=0 pairs=""
   [ "$claude_off" = false ] || return 0
   olds+=("${old_wts[@]}") news+=("${moved_wts[@]}")
   for i in "${!olds[@]}"; do
@@ -3014,7 +3020,325 @@ claude_after_move() {
       [ -n "$f" ] || continue
       claude_carry "$f" "$t" "$c" "$n" || status=1
     done < <(claude_plan "${olds[i]}" "${news[i]}")
+    pairs+="${olds[i]}"$'\t'"${news[i]}"$'\n'
   done
+  cj_carry "$pairs" || status=1
+  return "$status"
+}
+
+# --- ~/.claude.json follows the move ---------------------------------------------
+# Claude Code's own file, one per host and written by every session that runs,
+# keys two things by path: `projects[<absolute path>]`, an entry for each
+# directory a session has run in (the trust given, the allowed tools, the MCP
+# servers, the caches of the last session), and `githubRepoPaths["owner/repo"]`,
+# a list of paths. Left behind, a move costs the trust prompt and the approvals
+# again at the new place. `move` and `doctor --fix` carry them like the project
+# folders: the keys of `projects` at or below the old place, and the elements of
+# the lists likewise, are rewritten (jq, those two keys only: that nothing else in
+# the file changed is checked before anything is written), a copy is kept first,
+# the new file is made beside the old one and renamed over it. No value is ever
+# printed (`mcpServers` may hold secrets): only keys, which are directories, and
+# counts. Two things leave a pair as it is, said, and `doctor --fix` finishes it:
+#  - a Claude Code session open anywhere (the file is global: a session may write
+#    it back from what it read before, undoing this, or lose its own update to
+#    this; --sessions-closed says none is);
+#  - a key at the new place already (a session was started there): --merge-claude
+#    merges the old entry into it, what the new entry has staying.
+# A pair left is kept in `cj_pending`, so that `doctor --fix` can find it again
+# even when the move renamed the folder (a move by hand is found by the file's
+# `githubRepoPaths` and the name of the clone, as the project folders are).
+claude_json=${GROUP_CLAUDE_JSON:-}
+if [ -z "$claude_json" ]; then
+  if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then claude_json=$CLAUDE_CONFIG_DIR/.claude.json; else claude_json=$HOME/.claude.json; fi
+fi
+cj_pending=${XDG_CACHE_HOME:-$HOME/.cache}/group/claude-json-pending
+# The jq that makes the new file (GROUP_JQ stands in for it in the checks, as GROUP_GH does for gh).
+cj_jq=${GROUP_JQ:-jq}
+# The jq that reads and rewrites it. `$pairs` is [[old, new], ...], the longest
+# old place first, so that the first that matches is the one that is meant.
+cj_lib=$(
+  cat <<'JQ'
+def pof($pairs): . as $s | first($pairs[] | select(. as $p | $s == $p[0] or ($s | startswith($p[0] + "/")))) // null;
+def mv($pairs): . as $s | pof($pairs) as $p | if $p == null then $s else $p[1] + $s[($p[0] | length):] end;
+def uniq: reduce .[] as $x ([]; if any(.[]; . == $x) then . else . + [$x] end);
+def mrg($old; $new):
+  if ($old | type) == "object" and ($new | type) == "object" then
+    ($old + $new)
+    | reduce ("allowedTools", "enabledMcpjsonServers", "disabledMcpjsonServers", "mcpContextUris") as $f (.;
+        if ($old[$f] | type) == "array" and ($new[$f] | type) == "array" then .[$f] = (($new[$f] + $old[$f]) | uniq) else . end)
+    | if ($old.mcpServers | type) == "object" and ($new.mcpServers | type) == "object" then .mcpServers = ($old.mcpServers + $new.mcpServers) else . end
+  else $new end;
+JQ
+)
+# What would change, as lines: `P <pair's old place> <key> <its new name> <1 when
+# that key exists already>` for each key of `projects`, `G <pair's old place>
+# <element> <its new value>` for each element of a `githubRepoPaths` list.
+cj_plan_prog=$(
+  cat <<'JQ'
+(
+  (.projects // {}) as $proj
+  | ($proj | if type == "object" then keys_unsorted else [] end)[] as $k
+  | ($k | pof($pairs)) as $p
+  | select($p != null)
+  | ($k | mv($pairs)) as $n
+  | select($n != $k)
+  | ["P", $p[0], $k, $n, (if ($proj | has($n)) then "1" else "0" end)] | @tsv
+),
+(
+  (.githubRepoPaths // {}) | if type == "object" then .[] else empty end
+  | if type == "array" then .[] else empty end
+  | select(type == "string")
+  | . as $e | ($e | pof($pairs)) as $p
+  | select($p != null)
+  | ["G", $p[0], $e, ($e | mv($pairs))] | @tsv
+)
+JQ
+)
+# The file as it is to be: the two keys rewritten, a key that exists at the new
+# place merged with (only with `$merge`: the caller leaves the pairs it may not
+# merge out of `$pairs`), a list that changed without repeats.
+cj_main=$(
+  cat <<'JQ'
+(.projects // null) as $proj
+| (if ($proj | type) == "object" then
+    .projects = (reduce ($proj | to_entries[]) as $e ({};
+      ($e.key | mv($pairs)) as $n
+      | ($n != $e.key) as $moved
+      | if has($n) then .[$n] = (if $moved then mrg($e.value; .[$n]) else mrg(.[$n]; $e.value) end) else .[$n] = $e.value end))
+  else . end)
+| (if (.githubRepoPaths | type) == "object" then
+    .githubRepoPaths |= map_values(
+      if type == "array" then
+        (map(if type == "string" then mv($pairs) else . end)) as $m
+        | if $m == . then . else ($m | uniq) end
+      else . end)
+  else . end)
+JQ
+)
+# cj_pairs_json LINES: [[old, new], ...] from lines "OLD<TAB>NEW", the longest
+# old first, those that change something.
+cj_pairs_json() {
+  jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t") | select(.[0] != .[1])) | sort_by(-(.[0] | length))' <<<"$1"
+}
+# cj_plan PAIRS: the lines said above for those pairs (PAIRS as cj_pairs_json).
+cj_plan() { jq -r --argjson pairs "$1" "$cj_lib $cj_plan_prog" "$claude_json" 2>/dev/null; }
+# cj_valid: the file is a JSON object. A session writing it now can leave half
+# of it, so it is looked at again after a moment.
+cj_valid() {
+  local i
+  for i in 1 2 3; do
+    jq -e 'type == "object"' "$claude_json" >/dev/null 2>&1 && return 0
+    sleep 0.3
+  done
+  return 1
+}
+# cj_same_rest A B: everything in the two files but the two keys is the same.
+cj_same_rest() {
+  [ "$(jq -S -c 'del(.projects, .githubRepoPaths)' "$1" 2>/dev/null | md5sum)" = "$(jq -S -c 'del(.projects, .githubRepoPaths)' "$2" 2>/dev/null | md5sum)" ]
+}
+# cj_pending_add OLD NEW, cj_pending_drop OLD: the pairs left (see above).
+cj_pending_drop() {
+  local t
+  [ -f "$cj_pending" ] || return 0
+  t=$(mktemp) || return 0
+  awk -F'\t' -v o="$1" '$1 != o' "$cj_pending" >"$t" && cat -- "$t" >"$cj_pending"
+  rm -f -- "$t"
+  [ -s "$cj_pending" ] || rm -f -- "$cj_pending"
+}
+cj_pending_add() {
+  cj_pending_drop "$1"
+  line_add "$cj_pending" "$1"$'\t'"$2"
+}
+# cj_open: succeed when no Claude Code session runs anywhere (or --sessions-closed
+# says none does). Otherwise say which and fail (1), or fail (2) when the
+# registry of sessions cannot be read. The text goes under the block's head.
+cj_open() {
+  local s pid name cwd
+  [ "$claude_closed" = false ] || return 0
+  claude_live
+  if [ ${#live_sessions[@]} -gt 0 ]; then
+    blk_no "$(cj_left): a Claude Code session is open, and this file is shared by all of them: one may write it back from what it read before, which would undo this or lose its own update"
+    for s in "${live_sessions[@]}"; do
+      IFS=$'\x1f' read -r pid name cwd <<<"$s"
+      if [ -n "$name" ]; then blk_line "pid $pid \"$name\", in $(tilde "$cwd")"; else blk_line "pid $pid (a claude process, no registry file), in $(tilde "$cwd")"; fi
+    done
+    return 1
+  fi
+  if [ -n "$live_trouble" ]; then
+    blk_no "$(cj_left): the registry of open sessions cannot be read: $live_trouble"
+    return 2
+  fi
+  return 0
+}
+cj_left() { if [ "$dry" = true ]; then echo "would be left as it is"; else echo "left as it is"; fi; }
+# cj_backup: a copy of the file in ~/.cache/group/claude-backup/<time>.XXXX/claude.json
+# (mode 600: it holds the account), the newest three kept. Prints the folder.
+cj_backup() {
+  local b d f
+  b=${XDG_CACHE_HOME:-$HOME/.cache}/group/claude-backup
+  mkdir -p -- "$b" && d=$(mktemp -d "$b/$(date +%Y-%m-%dT%H%M%S).XXXX") || return 1
+  cp -- "$1" "$d/claude.json" && chmod 600 -- "$d/claude.json" || return 1
+  find "$b" -mindepth 2 -maxdepth 2 -name claude.json -print | LC_ALL=C sort -r | tail -n +4 | while IFS= read -r f; do
+    rm -f -- "$f"
+    rmdir -- "$(dirname -- "$f")" 2>/dev/null
+  done
+  printf '%s\n' "$d"
+}
+# cj_apply PAIRS EXPECTED: the file rewritten (PAIRS as cj_pairs_json, without the
+# pairs that may not be merged) in a file beside it, renamed over it once that is
+# checked: the rest of the file is the same, and `projects` has EXPECTED keys. The file's size,
+# time and inode are compared just before the rename, and the work is done again
+# once if they changed (a session wrote it meanwhile). Returns 0, 1 (could not), 2
+# (the check refused: nothing was written), 3 (not JSON now, or changed again).
+cj_apply() {
+  local target dir tmp sig now
+  target=$(realpath -- "$claude_json") || return 1
+  dir=$(dirname -- "$target")
+  for _ in 1 2; do
+    sig=$(stat -c '%s %y %i' -- "$target") || return 1
+    tmp=$(mktemp "$dir/.claude.json.group.XXXXXX") || return 1
+    if ! "$cj_jq" --argjson pairs "$1" "$cj_lib $cj_main" "$target" >"$tmp" 2>/dev/null || [ ! -s "$tmp" ]; then
+      rm -f -- "$tmp"
+      sleep 0.3
+      continue
+    fi
+    if ! cj_same_rest "$target" "$tmp" || [ "$(jq '(.projects // {}) | length' "$tmp" 2>/dev/null)" != "$2" ]; then
+      rm -f -- "$tmp"
+      return 2
+    fi
+    chmod --reference="$target" -- "$tmp" || {
+      rm -f -- "$tmp"
+      return 1
+    }
+    now=$(stat -c '%s %y %i' -- "$target") || {
+      rm -f -- "$tmp"
+      return 1
+    }
+    if [ "$sig" = "$now" ]; then
+      mv -T -- "$tmp" "$target" || {
+        rm -f -- "$tmp"
+        return 1
+      }
+      return 0
+    fi
+    rm -f -- "$tmp"
+    sleep 0.2
+  done
+  return 3
+}
+# cj_carry PAIRS: PAIRS are lines "OLD<TAB>NEW": places a repository (a clone, a
+# worktree) was moved from and to. Everything in ~/.claude.json at or below an old
+# place follows, one block, nothing said when the file names none of them. Fails
+# when a pair was left as it is (the reason is said, and it is kept for `doctor
+# --fix`).
+cj_carry() {
+  local pj plan plan2 old new kind a b c d left="" leftj remaining="" sess=0 status=0 nk ng merged expect backup rc shown=0
+  declare -A hit=() conf=() npk=() ngp=()
+  [ -f "$claude_json" ] || return 0
+  pj=$(cj_pairs_json "$1")
+  [ "$pj" != "[]" ] || return 0
+  if ! cj_valid; then
+    blk_head claude.json "$claude_json"
+    blk_no "$(cj_left): it is not valid JSON (a session may be writing it just now)"
+    return 1
+  fi
+  plan=$(cj_plan "$pj")
+  while IFS=$'\t' read -r kind a b c d; do
+    case $kind in
+      P)
+        hit[$a]=1
+        npk[$a]=$((${npk[$a]:-0} + 1))
+        [ "$d" != 1 ] || conf[$a]=1
+        ;;
+      G)
+        hit[$a]=1
+        ngp[$a]=$((${ngp[$a]:-0} + 1))
+        ;;
+    esac
+  done <<<"$plan"
+  # A pair that names nothing in the file is done, or was never to do.
+  while IFS=$'\t' read -r old new; do
+    [ -n "$old" ] || continue
+    [ -n "${hit[$old]:-}" ] || [ "$dry" = true ] || cj_pending_drop "$old"
+  done <<<"$1"
+  [ ${#hit[@]} -gt 0 ] || return 0
+  blk_head claude.json "$claude_json"
+  while IFS=$'\t' read -r old new; do
+    [ -n "$old" ] && [ -n "${hit[$old]:-}" ] || continue
+    blk_line "$(tilde "$old") → $(tilde "$new"): ${npk[$old]:-0} project key(s), ${ngp[$old]:-0} repo path(s)"
+  done <<<"$1"
+  if [ "$dry" = true ]; then
+    while IFS=$'\t' read -r kind a b c d; do
+      [ "$kind" = P ] || continue
+      shown=$((shown + 1))
+      [ "$shown" -le 20 ] || continue
+      blk_line "  $(tilde "$b") → $(tilde "$c")$([ "$d" != 1 ] || echo " (a key of its own there already)")"
+    done <<<"$plan"
+    [ "$shown" -le 20 ] || blk_line "  ... and $((shown - 20)) more"
+  fi
+  # A session open anywhere leaves all of it.
+  cj_open || sess=$?
+  if [ "$sess" -ne 0 ]; then
+    while IFS=$'\t' read -r old new; do
+      [ -n "$old" ] && [ -n "${hit[$old]:-}" ] || continue
+      [ "$dry" = true ] || cj_pending_add "$old" "$new"
+    done <<<"$1"
+    if [ "$sess" -eq 2 ]; then blk_do "--sessions-closed, once you have looked that no session is open"; else blk_do "group doctor --fix does this once no Claude Code session is open"; fi
+    return 1
+  fi
+  # A key at the new place already: left, unless --merge-claude.
+  if [ "$claude_merge" = false ]; then
+    while IFS=$'\t' read -r old new; do
+      [ -n "$old" ] && [ -n "${conf[$old]:-}" ] || continue
+      blk_no "$(cj_left): $(tilde "$new") has a key of its own already (a session was started at the new place), so ~/.claude.json keeps the one at $(tilde "$old")"
+      [ "$dry" = true ] || cj_pending_add "$old" "$new"
+      left+="$old"$'\n'
+      status=1
+    done <<<"$1"
+    if [ "$status" -eq 1 ]; then
+      blk_do "group doctor --fix --merge-claude merges it into that key (with -n it says first what would move)"
+      leftj=$(jq -R -s -c 'split("\n") | map(select(length > 0))' <<<"$left")
+      pj=$(jq -c --argjson l "$leftj" 'map(select(.[0] as $o | $l | index($o) | not))' <<<"$pj")
+      [ "$pj" != "[]" ] || return 1
+    fi
+  fi
+  plan2=$(cj_plan "$pj")
+  nk=$(grep -c '^P' <<<"$plan2")
+  ng=$(grep -c '^G' <<<"$plan2")
+  merged=$(grep -c $'^P\t.*\t1$' <<<"$plan2")
+  if [ "$dry" = true ]; then
+    blk_do "would rewrite $nk project key(s) and $ng repo path(s)$([ "$merged" -eq 0 ] || echo ", merging $merged into the key there already")"
+    return "$status"
+  fi
+  expect=$(jq '(.projects // {}) | length' "$claude_json" 2>/dev/null) || expect=0
+  expect=$((expect - merged))
+  if ! backup=$(cj_backup "$claude_json"); then
+    blk_no "left as it is: a copy of it could not be made first"
+    status=1
+    remaining=$pj
+  else
+    cj_apply "$pj" "$expect"
+    rc=$?
+    case $rc in
+      0)
+        blk_do "rewrote $nk project key(s) and $ng repo path(s)$([ "$merged" -eq 0 ] || echo ", merging $merged into the key there already") (a copy of the file from before is in $(tilde "$backup")/claude.json)"
+        remaining=""
+        ;;
+      2) blk_no "left as it is: the rewrite would have changed something else in the file (nothing was written)" ;;
+      3) blk_no "left as it is: the file is not JSON now, or changed again while it was rewritten (a session is writing it)" ;;
+      *) blk_no "left as it is: could not write it" ;;
+    esac
+    if [ "$rc" -ne 0 ]; then
+      status=1
+      remaining=$pj
+    fi
+  fi
+  # What was done is off the pending list; what was not, on it.
+  while IFS=$'\t' read -r old new; do
+    [ -n "$old" ] || continue
+    case $'\n'$left in *$'\n'"$old"$'\n'*) continue ;; esac
+    if [ -z "$remaining" ]; then cj_pending_drop "$old"; else cj_pending_add "$old" "$new"; fi
+  done <<<"$1"
   return "$status"
 }
 
@@ -3119,7 +3443,13 @@ move_cmd() {
   mentions "$src" "$dest"
   prose_after_move "$src"
   rebuild_after_move "$src" "$dest"
-  [ "$rewrote" -eq 0 ] || echo "the move itself is done; what is keyed by its place was not all carried along (see above)"
+  if [ "$rewrote" -ne 0 ]; then
+    if [ "$dry" = true ]; then
+      echo "the move itself would be done; what is keyed by its place would not all be carried along (see above)"
+    else
+      echo "the move itself is done; what is keyed by its place was not all carried along (see above)"
+    fi
+  fi
   return "$rewrote"
 }
 
@@ -3301,6 +3631,12 @@ group_act_cmd() { # group_act_cmd fetch|pull|push ARGS...
 #             above the directory the sessions began in), `doctor --fix`
 #             renames the folder to that clone's (--merge-claude when that
 #             exists), unless a session is open there
+#   claudejson  keys of ~/.claude.json (`projects` and the `githubRepoPaths` lists)
+#             that name a place that is gone: a path in a list, when one clone
+#             here with that owner/repo has the same last part, or a pair `move`
+#             left (a session was open, or a key at the new place); `doctor
+#             --fix` rewrites them (--merge-claude merges a key that exists at
+#             the new place), unless any session is open. No value is printed.
 #   mention   a place named in one of the `mentions` files that no longer
 #             exists: a path under the repos root (absolute, ~/, $HOME/ or
 #             Nix's ${config.home.homeDirectory}/), a VS Code workspace's
@@ -3313,7 +3649,8 @@ group_act_cmd() { # group_act_cmd fetch|pull|push ARGS...
 #             that says `group doctor: ignore` (an example of a wrong path)
 #   registry  a group here with a remote and no entry in the devlog's registry
 # `--only KIND,...` runs those parts alone (layout, members, parents, claude,
-# mentions, registry). Exit 0 when nothing is found, 1 when something is.
+# claudejson, mentions, rebuild, prose, registry). Exit 0 when nothing is found,
+# 1 when something is.
 #
 # Printed for a person: one block per finding with a blank line between them,
 # each clause of `what` (joined by "; ") on a line of its own, the hint after an
@@ -3600,6 +3937,59 @@ doctor_claude() {
     fi
     finding claude "$(tilde "$f")" "$what" "$hint"
   done
+}
+
+# cj_found_pairs: the places ~/.claude.json names that are gone, with where they
+# are now: lines "OLD<TAB>NEW". Two sources, and nothing is guessed:
+#  - a path in a `githubRepoPaths` list that is gone, when the one clone here with
+#    that owner/repo (any case) has the same last part (a directory moved by hand;
+#    a list may also hold worktrees and directories long deleted, which are not
+#    that clone);
+#  - a pair `move` left (cj_pending) whose old place is gone and whose new one is there.
+cj_found_pairs() {
+  local key p old new cs=()
+  declare -A seen=()
+  [ -f "$claude_json" ] || return 0
+  while IFS=$'\t' read -r key p; do
+    [ -n "$p" ] && [ ! -e "$p" ] || continue
+    mapfile -t cs < <(clones_of "$key")
+    [ ${#cs[@]} -eq 1 ] && [ "${p##*/}" = "${cs[0]##*/}" ] || continue
+    [ -z "${seen[$p]:-}" ] || continue
+    seen[$p]=1
+    printf '%s\t%s\n' "$p" "${cs[0]}"
+  done < <(jq -r '(.githubRepoPaths // {}) | if type == "object" then to_entries[] else empty end | .key as $k | (.value | if type == "array" then .[] else empty end) | select(type == "string" and startswith("/")) | [$k, .] | @tsv' "$claude_json" 2>/dev/null)
+  [ -f "$cj_pending" ] || return 0
+  while IFS=$'\t' read -r old new; do
+    [ -n "$old" ] && [ ! -e "$old" ] && [ -d "$new" ] || continue
+    [ -z "${seen[$old]:-}" ] || continue
+    seen[$old]=1
+    printf '%s\t%s\n' "$old" "$new"
+  done <"$cj_pending"
+}
+# The keys of ~/.claude.json that name a place that is gone and have somewhere to
+# go (cj_found_pairs). Not every key whose directory is gone: the file keeps one
+# for every directory ever run in, and that would be noise for ever.
+doctor_claudejson() {
+  local pairs old new pj plan nk ng nc what hint
+  [ -f "$claude_json" ] || return 0
+  pairs=$(cj_found_pairs)
+  [ -n "$pairs" ] || return 0
+  while IFS=$'\t' read -r old new; do
+    pj=$(cj_pairs_json "$old"$'\t'"$new")
+    [ "$pj" != "[]" ] || continue
+    plan=$(cj_plan "$pj") || continue
+    nk=$(grep -c '^P' <<<"$plan")
+    ng=$(grep -c '^G' <<<"$plan")
+    nc=$(grep -c $'^P\t.*\t1$' <<<"$plan")
+    [ $((nk + ng)) -gt 0 ] || continue
+    what="$(tilde "$claude_json") names it ($nk project key(s), $ng repo path(s)) and it is gone; $(tilde "$new") is its place now"
+    if [ "$nc" -gt 0 ]; then
+      hint="group doctor --fix --merge-claude (a session was started at the new place, so the file has a key for it: this merges the old one into it; with -n it says first what would move)"
+    else
+      hint="group doctor --fix (rewrites them, once no Claude Code session is open)"
+    fi
+    finding claudejson "$(tilde "$old")" "$what" "$hint"
+  done <<<"$pairs"
 }
 
 # home_path_pat: an ERE for a path under the repos root, in each spelling of the
@@ -3998,11 +4388,23 @@ doctor_fix_claude() {
   done
   return "$status"
 }
-# doctor_fix ONLY: both, for the parts ONLY names (all of them when empty).
+# doctor_fix_claudejson: ~/.claude.json follows the places cj_found_pairs found,
+# carried as `move` would: rewritten, or merged with --merge-claude, and left,
+# said, while a session is open anywhere.
+doctor_fix_claudejson() {
+  local pairs
+  [ "$claude_off" = false ] || return 0
+  [ -f "$claude_json" ] || return 0
+  pairs=$(cj_found_pairs)
+  [ -n "$pairs" ] || return 0
+  cj_carry "$pairs"
+}
+# doctor_fix ONLY: all three, for the parts ONLY names (all of them when empty).
 doctor_fix() {
   local status=0
   if [[ -z $1 || ",$1," == *",mentions,"* ]]; then doctor_fix_places || status=1; fi
   if [[ -z $1 || ",$1," == *",claude,"* ]]; then doctor_fix_claude || status=1; fi
+  if [[ -z $1 || ",$1," == *",claudejson,"* ]]; then doctor_fix_claudejson || status=1; fi
   return "$status"
 }
 
@@ -4015,7 +4417,7 @@ doctor_print() {
   jq -r --arg e "$e" --arg n "$n" '
     def c($code): if $e == "" then "" else $e + "[" + $code + "m" end;
     def off: c("0");
-    def kindc: {layout: "1;35", carry: "1;35", member: "1;34", parents: "1;34", claude: "1;34", mention: "1;33", rebuild: "1;33", prose: "1;33", registry: "1;31"}[.] // "1";
+    def kindc: {layout: "1;35", carry: "1;35", member: "1;34", parents: "1;34", claude: "1;34", claudejson: "1;34", mention: "1;33", rebuild: "1;33", prose: "1;33", registry: "1;31"}[.] // "1";
     def paths: if $e == "" then . else gsub("(?<s>^|[ (])(?<p>~?/[^ ,;()]*[^ ,;().:])"; .s + c("36") + .p + off) end;
     (map(
       (.kind as $k | c($k | kindc) + $k + off) + "  " + c("1") + .place + off + "\n"
@@ -4055,7 +4457,7 @@ doctor_cmd() {
   doctor_clones
   # What is mended first, so that the report is of what is left. With -n the
   # report would still list what the mending would have done: it is not made.
-  if [ "$fix" = true ] && [[ -z $only || ",$only," == *",mentions,"* || ",$only," == *",claude,"* ]]; then
+  if [ "$fix" = true ] && [[ -z $only || ",$only," == *",mentions,"* || ",$only," == *",claude,"* || ",$only," == *",claudejson,"* ]]; then
     if [ "$json" = true ]; then doctor_fix "$only" >&2 || fixed=1; else doctor_fix "$only" || fixed=1; fi
     if [ "$dry" = true ]; then
       echo
@@ -4063,9 +4465,9 @@ doctor_cmd() {
       return "$fixed"
     fi
   elif [ "$fix" = true ]; then
-    echo "nothing to mend in $only: --fix mends the places in the rewrite directories (mentions) and Claude's folders (claude)"
+    echo "nothing to mend in $only: --fix mends the places in the rewrite directories (mentions), Claude's folders (claude) and the keys of ~/.claude.json (claudejson)"
   fi
-  for part in layout members parents claude mentions rebuild prose registry; do
+  for part in layout members parents claude claudejson mentions rebuild prose registry; do
     [[ -z $only || ",$only," == *",$part,"* ]] || continue
     # The text is read when asked for: most of what is in it is history.
     [ "$part" != prose ] || [ "$prose" = true ] || [[ ",$only," == *",prose,"* ]] || continue
