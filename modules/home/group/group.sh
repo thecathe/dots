@@ -35,11 +35,13 @@
 #                                        in DIR go to the new group, and it lets them go (one
 #                                        commit each); what it holds deeper down is for a group
 #                                        of its own first (innermost first)
-#   group publish [--public] [--owner O] [--name N] [DIR]
+#   group publish [--public] [--owner O] [--name N] [--no-registry] [DIR]
 #                                        its GitHub repository (private by default), pushed;
 #                                        a local-only member becomes a member (refused, before
 #                                        anything is made, while its parent's index holds paths
-#                                        below it)
+#                                        below it); a group also gets its entry in the devlog's
+#                                        registry, committed there alone (refused, before
+#                                        anything is made, while the devlog cannot take it)
 #   group move SRC DEST                  a repository to another place, in or out of groups,
 #                                        and where it is still named by its old place; says so
 #                                        when DEST is in no group (a plain move); the files in
@@ -146,6 +148,10 @@ mention_places=${GROUP_MENTIONS:-${GROUP_DEFAULT_MENTIONS:-}}
 # What `publish` puts before a group's folder name, for its repository's name
 # (`dots.group.publishPrefix`, e.g. group-); empty, the folder's name alone.
 publish_prefix=${GROUP_PUBLISH_PREFIX-${GROUP_DEFAULT_PUBLISH_PREFIX:-}}
+# The devlog's registry (`registry.toml`, from `dots.devlog.dir`): `doctor` wants
+# an entry there for every group with a remote, and `publish` writes it (see
+# "the registry entry of a published group").
+registry=${GROUP_REGISTRY:-${GROUP_DEFAULT_REGISTRY:-}}
 # The directories whose files name repositories by their place, rewritten by
 # `move` and `doctor --fix` (`dots.group.rewrite`, one per line; see "rewriting
 # what is keyed by place"). GROUP_REWRITE= in the environment switches it off.
@@ -180,7 +186,9 @@ usage: group [-C DIR] [status] [-r] [-a] [--json] the group's members, with -r t
        group [-C DIR] remove [-n] NAME [--to DIR|--drop]  take an entry out of the group
        group [-C DIR] drop [-n] NAME...        deselect and delete the checkout (all of it pushed)
        group new [-n] [--adopt] DIR            a group: empty, or (--adopt) of the clones already in DIR
-       group publish [-n] [--public] [--owner O] [--name N] [DIR]  its GitHub repository, pushed
+       group publish [-n] [--public] [--owner O] [--name N] [--no-registry] [DIR]
+                                               its GitHub repository, pushed; a group's entry in the
+                                               devlog's registry is written too (--no-registry: not)
        group move [-n] [--no-claude] [--merge-claude] [--sessions-closed] [--color=WHEN] SRC DEST
                                                move a repository in, out of or between groups; the files
                                                keyed by its place and its Claude Code folder follow
@@ -1893,11 +1901,98 @@ new_cmd() {
   return "$rc"
 }
 
+# --- the registry entry of a published group -----------------------------------
+# The devlog's registry (`registry`) has an entry for every group with a remote
+# (`doctor` asks for one), and `publish` writes it once the repository exists:
+# `devlog = false` (a group has no devlog folder of its own until the author
+# makes one) and the standard note below, which orient prints as a rule in every
+# session in the group. It goes with the author's own repositories (before the
+# divider that starts the next kind, else at the end), and is committed alone in
+# the devlog. Everything that could refuse it is looked at before anything is
+# created; --no-registry leaves it out.
+no_registry=false
+# shellcheck disable=SC2016 # the backquotes are Markdown, not a command
+registry_note='A group: its members are submodules kept like ordinary clones; manage them with `group` (status -r, select, sync -r; doctor for what is out of place) and `repos` or `group push|pull|fetch`, never `git submodule update` or `git submodule add` by hand. Which members a machine carries is kept by `group` in its store (dots.group.store).'
+# registry_keys: the owner/name of each entry in the registry.
+registry_keys() { grep -o -E '^\[repos\."[^"]+"\]' "$registry" | sed -E 's/^\[repos\."(.*)"\]$/\1/'; }
+# registry_wanted DIR: whether publishing DIR means an entry: a registry is
+# named and is there, and DIR is a group (it has a .gitmodules, as the prefix asks).
+registry_wanted() {
+  [ "$no_registry" = false ] && [ -n "$registry" ] && [ -f "$registry" ] && [ -f "$1/.gitmodules" ]
+}
+# registry_check DIR: die (1) when the devlog cannot take the entry's commit:
+# the registry is in no repository, the repository is on no branch or in the
+# middle of an operation, or registry.toml has changes that are not committed
+# (the commit would take them along).
+registry_check() {
+  local rd rel why hint="nothing was created (--no-registry leaves the entry out)"
+  registry_wanted "$1" || return 0
+  rd=$(git -C "$(dirname -- "$registry")" rev-parse --show-toplevel 2>/dev/null) ||
+    die 1 "$(tilde "$registry") is in no git repository, so an entry cannot be committed there: $hint"
+  if why=$(busy "$rd"); then die 1 "$(tilde "$rd"): $why, so an entry cannot be committed there: $hint"; fi
+  rel=$(realpath -- "$registry")
+  rel=${rel#"$(realpath -- "$rd")"/}
+  if [ -n "$(git -C "$rd" status --porcelain=v1 -- "$rel" 2>/dev/null)" ]; then
+    die 1 "$(tilde "$registry") has changes that are not committed, which the entry's commit would take along: $hint"
+  fi
+}
+# registry_add DIR KEY: the entry for KEY (the group at DIR), unless there is one
+# already (in any case, as `doctor` reads it). Without -n, committed alone.
+registry_add() {
+  local key=$2 rd rel new block
+  registry_wanted "$1" || return 0
+  if registry_keys | grep -qixF -- "$key"; then
+    echo "$(tilde "$registry"): has an entry for $key already"
+    return 0
+  fi
+  # The name goes into a TOML key and a path: a name that GitHub would not
+  # allow is not written.
+  case $key in
+    "" | */*/* | *[!A-Za-z0-9_./-]*)
+      echo "group: $(tilde "$registry"): no entry added, $key is not an owner/name" >&2
+      return 1
+      ;;
+  esac
+  if [ "$dry" = true ]; then
+    echo "would add [repos.\"$key\"] to $(tilde "$registry"), and commit it there"
+    return 0
+  fi
+  rd=$(git -C "$(dirname -- "$registry")" rev-parse --show-toplevel) || return 1
+  rel=$(realpath -- "$registry")
+  rel=${rel#"$(realpath -- "$rd")"/}
+  new=$(mktemp) block=$(mktemp)
+  {
+    # shellcheck disable=SC2016
+    echo '# Added by `group publish`; edit freely.'
+    printf '[repos."%s"]\n' "$key"
+    echo 'devlog = false'
+    printf 'notes = [\n  "%s",\n]\n' "$registry_note"
+  } >"$block"
+  # Before the first divider (`# ---`) after the first entry, else at the end.
+  awk -v block="$block" '
+    function put(   l) { while ((getline l < block) > 0) print l; done = 1 }
+    /^\[repos\./ { seen = 1 }
+    seen && !done && /^# ---/ { put(); print "" }
+    { print }
+    END { if (!done) { print ""; put() } }
+  ' "$registry" >"$new"
+  # Written in place (the file keeps its mode and its link), then committed alone.
+  if ! cat -- "$new" >"$registry"; then
+    rm -f -- "$new" "$block"
+    echo "group: $(tilde "$registry"): could not be written" >&2
+    return 1
+  fi
+  rm -f -- "$new" "$block"
+  echo "added [repos.\"$key\"] to $(tilde "$registry")"
+  commit_paths "$rd" "chore(registry): add $key (group publish)" "$rel"
+}
+
 publish_cmd() {
-  local vis=--private owner="" name="" arg="" dir r kind="" pgd="" pname="" ppath="" branch purl
+  local vis=--private owner="" name="" arg="" dir r kind="" pgd="" pname="" ppath="" branch purl rc=0
   while [ $# -gt 0 ]; do
     case $1 in
       -n | --dry-run) dry=true ;;
+      --no-registry) no_registry=true ;;
       --public) vis=--public ;;
       --owner)
         [ $# -ge 2 ] || usage
@@ -1940,6 +2035,7 @@ publish_cmd() {
     local up=true
     git -C "$dir" rev-parse -q --verify '@{u}' >/dev/null 2>&1 || up=false
     [ "$kind" = local ] || [ "$up" = false ] || die 1 "$(tilde "$dir") has a remote already (origin): nothing to publish"
+    registry_check "$dir"
     echo "$(tilde "$dir"): published already"
     # Run again after an interruption (a refused push): the push, and the
     # store's key, which follows the remote, may still be to do.
@@ -1948,6 +2044,7 @@ publish_cmd() {
       act "push $branch to it" git -C "$dir" push -q -u origin "$branch" || exit 1
     fi
     store_rekey "path:${dir#"$HOME"/}" "$(group_key "$dir")"
+    registry_add "$dir" "$(group_key "$dir")" || rc=1
   else
     branch=$(git -C "$dir" symbolic-ref --short -q HEAD) || die 1 "$(tilde "$dir") is on no branch"
     local oldkey
@@ -1967,20 +2064,24 @@ publish_cmd() {
     [ -n "$owner" ] || owner=$("${GROUP_GH:-gh}" api user --jq .login 2>/dev/null) || true
     [ -n "$owner" ] || die 1 "whose repository? give --owner (gh could not say who you are)"
     [ -z "$pgd" ] || guard "$pgd"
+    registry_check "$dir"
     act "create the GitHub repository $owner/$name (${vis#--}), as the remote origin" \
       "${GROUP_GH:-gh}" repo create "$owner/$name" "$vis" --source "$dir" --remote origin || exit 1
     act "push $branch to it" git -C "$dir" push -q -u origin "$branch" || exit 1
     # Its key in the store was its path; with a remote it is OWNER/NAME.
     if [ "$dry" = true ]; then
       store_rekey "$oldkey" "$owner/$name"
+      registry_add "$dir" "$owner/$name" || rc=1
     else
       store_rekey "$oldkey" "$(group_key "$dir")"
+      registry_add "$dir" "$(group_key "$dir")" || rc=1
     fi
   fi
   if [ "$kind" = local ]; then
     guard "$pgd"
     local_to_member "$pgd" "$pname" "$ppath" || exit 1
   fi
+  return "$rc"
 }
 
 # mentions OLD NEW: where the files and directories in GROUP_MENTIONS
@@ -3219,7 +3320,6 @@ group_act_cmd() { # group_act_cmd fetch|pull|push ARGS...
 # arrow, then a count by kind. Coloured on a terminal (the kind, paths, the
 # hint) unless NO_COLOR is set; --color=always|never overrides. --json is the
 # same findings, never coloured, for scripts.
-registry=${GROUP_REGISTRY:-${GROUP_DEFAULT_REGISTRY:-}}
 
 doctor_findings=()
 finding() { # finding KIND PLACE WHAT [HINT]
@@ -3701,7 +3801,7 @@ doctor_rebuild() {
 doctor_registry() {
   [ -n "$registry" ] && [ -f "$registry" ] || return 0
   local d k keys
-  keys=$(grep -o -E '^\[repos\."[^"]+"\]' "$registry" | sed -E 's/^\[repos\."(.*)"\]$/\1/')
+  keys=$(registry_keys)
   for d in "${clone_dirs[@]}"; do
     k=${clone_key[$d]:-}
     [ -n "$k" ] || continue

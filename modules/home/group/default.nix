@@ -145,7 +145,8 @@ in {
           if config.dots.repos.enable or false
           then config.dots.repos.root
           else null;
-        # `group doctor` checks that every group with a remote has an entry.
+        # `group doctor` checks that every group with a remote has an entry, and
+        # `group publish` writes it.
         registry =
           if (config.dots.devlog.dir or null) != null
           then "${config.dots.devlog.dir}/registry.toml"

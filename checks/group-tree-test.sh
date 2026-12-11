@@ -520,6 +520,130 @@ check "publish, resumed: pushed, the store's key follows, a member now" [ $? -eq
   [ -z "$(git config -f "$ks/hosts/k.conf" --get "group.path:$G0/pk2/late.path")" ] '&&' [ "$(gm "$G0/pk2" submodule.late.url)" = "$R/late.git" ]
 unset GROUP_STORE GROUP_HOST
 
+# --- publish writes a group's entry in the devlog's registry (GROUP_REGISTRY),
+# committed alone there. Refused, before anything is created, while the devlog
+# cannot take it.
+D=$root/devlog
+git init -q "$D"
+cat >"$D/registry.toml" <<'EOF'
+# The registry.
+[defaults]
+owners = ["o"]
+
+# --- the author's own repositories ---
+
+[repos."o/existing"]
+devlog = false
+
+# --- someone else's repository ---
+
+[repos."x/other"]
+push = true
+EOF
+git -C "$D" add registry.toml
+git -C "$D" commit -q -m "registry"
+echo untouched >"$D/notes.txt"
+echo staged >"$D/staged.txt"
+git -C "$D" add staged.txt
+export GROUP_REGISTRY=$D/registry.toml
+rline() { grep -n -- "$1" "${2:-$D/registry.toml}" | head -n 1 | cut -d: -f1; } # the line of the first match
+entry() { sed -n "\\#^\[repos\.\"$1\"\]#,\\#^\]#p" "${2:-$D/registry.toml}"; } # the lines of an entry
+entry_has() { entry "$1" "${3:-}" | grep -qF -- "$2"; }                      # entry_has KEY TEXT [FILE]
+ghn() { grep -c "^repo create" "$root/gh.log"; } # the repositories gh was asked to create
+group new "$G0/rg1" >/dev/null
+head0=$(git -C "$D" rev-parse HEAD)
+out=$(group publish -n "$G0/rg1")
+check "registry: publish -n says what it would add, and writes nothing" hasre '^would add \[repos\."o/rg1"\] to .*/devlog/registry.toml, and commit it there$' '&&' \
+  [ "$(git -C "$D" rev-parse HEAD)" = "$head0" ] '&&' not grep -q rg1 "$D/registry.toml" '&&' [ ! -e "$R/rg1.git" ]
+chmod 640 "$D/registry.toml"
+out=$(group publish "$G0/rg1")
+check "registry: publish adds the entry, before the next kind's divider" [ $? -eq 0 ] '&&' hasre '^added \[repos\."remotes/rg1"\] to ' '&&' \
+  [ "$(rline '^\[repos\."remotes/rg1"\]')" -gt "$(rline 'o/existing')" ] '&&' \
+  [ "$(rline '^\[repos\."remotes/rg1"\]')" -lt "$(rline '^# --- someone else')" ] '&&' [ -n "$(rline '^\[repos\."x/other"\]')" ]
+check "registry: ...devlog = false and the standard note" [ "$(entry remotes/rg1 | sed -n 1p)" = '[repos."remotes/rg1"]' ] '&&' [ "$(entry remotes/rg1 | sed -n 2p)" = 'devlog = false' ] '&&' \
+  [ "$(entry remotes/rg1 | sed -n 3p)" = 'notes = [' ] '&&' entry_has remotes/rg1 'never `git submodule update` or `git submodule add` by hand' '&&' \
+  [ "$(entry remotes/rg1 | tail -n 1)" = ']' ] '&&' [ "$(sed -n "$(($(rline '^\[repos\."remotes/rg1"\]') - 1))p" "$D/registry.toml")" = '# Added by `group publish`; edit freely.' ]
+check "registry: ...written in place, the file keeps its mode" [ "$(stat -c %a "$D/registry.toml")" = 640 ]
+check "registry: ...committed alone, adding lines only" [ "$(git -C "$D" log -1 --format=%s)" = 'chore(registry): add remotes/rg1 (group publish)' ] '&&' \
+  [ "$(git -C "$D" show --name-only --format= HEAD)" = registry.toml ] '&&' [ "$(git -C "$D" diff --numstat HEAD~1 HEAD | cut -f2)" = 0 ] '&&' \
+  [ "$(git -C "$D" status --porcelain | paste -sd, -)" = "A  staged.txt,?? notes.txt" ]
+# An entry that exists (in another case) is not added again.
+git -C "$D" commit -q -m "staged" -- staged.txt
+printf '\n[repos."Remotes/RG2"]\ndevlog = false\n' >>"$D/registry.toml"
+git -C "$D" commit -q -am "an entry in another case"
+group new "$G0/rg2" >/dev/null
+head1=$(git -C "$D" rev-parse HEAD)
+out=$(group publish "$G0/rg2")
+check "registry: an entry there already, in any case, is not added again" [ $? -eq 0 ] '&&' hasre 'registry.toml: has an entry for remotes/rg2 already$' '&&' \
+  [ "$(git -C "$D" rev-parse HEAD)" = "$head1" ] '&&' [ "$(grep -ci '^\[repos\."remotes/rg2"\]' "$D/registry.toml")" = 1 ]
+# A devlog that cannot take the commit refuses before the GitHub repository is made.
+group new "$G0/rg3" >/dev/null
+git -C "$D" checkout -q --detach
+n=$(ghn)
+out=$(group publish "$G0/rg3" 2>&1)
+check "registry: a devlog on no branch refuses, nothing created, --no-registry named" [ $? -eq 1 ] '&&' hasre 'devlog: it is on no branch, so an entry cannot be committed there' '&&' \
+  hasre "--no-registry" '&&' [ "$(ghn)" = "$n" ] '&&' [ ! -e "$R/rg3.git" ] '&&' [ -z "$(git -C "$G0/rg3" config --get remote.origin.url)" ]
+out=$(group publish -n "$G0/rg3" 2>&1)
+check "registry: publish -n refuses the same" [ $? -eq 1 ] '&&' hasre 'it is on no branch' '&&' [ "$(ghn)" = "$n" ]
+git -C "$D" switch -q main
+echo '# an edit' >>"$D/registry.toml"
+out=$(group publish "$G0/rg3" 2>&1)
+check "registry: changes in registry.toml not committed refuse too" [ $? -eq 1 ] '&&' hasre 'registry.toml has changes that are not committed' '&&' [ "$(ghn)" = "$n" ] '&&' [ ! -e "$R/rg3.git" ]
+git -C "$D" commit -q -am "the edit"
+out=$(group publish "$G0/rg3")
+check "registry: once the devlog can take it, it works" [ $? -eq 0 ] '&&' [ -d "$R/rg3.git" ] '&&' [ -n "$(entry remotes/rg3)" ] '&&' [ "$(git -C "$D" status --porcelain registry.toml)" = "" ]
+# --no-registry, a repository that is no group, and no registry named.
+group new "$G0/rg4" >/dev/null
+head2=$(git -C "$D" rev-parse HEAD)
+out=$(group publish --no-registry "$G0/rg4")
+check "registry: --no-registry leaves the entry out" [ $? -eq 0 ] '&&' [ -d "$R/rg4.git" ] '&&' [ -z "$(entry remotes/rg4)" ] '&&' [ "$(git -C "$D" rev-parse HEAD)" = "$head2" ] '&&' not hasre registry
+git init -q "$G0/plain"
+commit "$G0/plain" f 1 "plain: one"
+out=$(group publish "$G0/plain")
+check "registry: a repository that is no group gets no entry" [ $? -eq 0 ] '&&' [ -d "$R/plain.git" ] '&&' [ -z "$(entry remotes/plain)" ] '&&' [ "$(git -C "$D" rev-parse HEAD)" = "$head2" ] '&&' not hasre registry
+group new "$G0/rg5" >/dev/null
+out=$(GROUP_REGISTRY= group publish "$G0/rg5")
+check "registry: none named, nothing said, nothing written" [ $? -eq 0 ] '&&' [ -d "$R/rg5.git" ] '&&' not hasre registry '&&' [ "$(git -C "$D" rev-parse HEAD)" = "$head2" ]
+# A run again after an interruption (the repository is there, origin set) gets its entry too.
+group new "$G0/rg6" >/dev/null
+git init -q --bare "$R/rg6.git"
+git -C "$G0/rg6" remote add origin "$R/rg6.git"
+out=$(group publish "$G0/rg6")
+check "registry: a publish run again after an interruption adds it" [ $? -eq 0 ] '&&' has "$G0/rg6: published already" '&&' [ -n "$(entry remotes/rg6)" ] '&&' \
+  [ "$(git -C "$D" log -1 --format=%s)" = 'chore(registry): add remotes/rg6 (group publish)' ]
+group new "$G0/rg9" >/dev/null
+git init -q --bare "$R/rg9.git"
+git -C "$G0/rg9" remote add origin "$R/rg9.git"
+git -C "$D" checkout -q --detach
+out=$(group publish "$G0/rg9" 2>&1)
+check "registry: ...and is refused, nothing pushed, while the devlog cannot take it" [ $? -eq 1 ] '&&' hasre 'it is on no branch, so an entry cannot be committed there' '&&' \
+  not git --git-dir="$R/rg9.git" rev-parse -q --verify main
+git -C "$D" switch -q main
+# A name that is no owner/name is not written.
+group new "$G0/rg10" >/dev/null
+head3=$(git -C "$D" rev-parse HEAD)
+out=$(group publish --name "x y" "$G0/rg10" 2>&1)
+check "registry: a name that is no owner/name is not written, said" [ $? -eq 1 ] '&&' hasre 'no entry added, remotes/x y is not an owner/name' '&&' [ "$(git -C "$D" rev-parse HEAD)" = "$head3" ]
+# No divider in the registry: the entry goes at the end, after a blank line. A
+# registry in no repository refuses.
+D2=$root/devlog2
+git init -q "$D2"
+printf '%s\n' '[defaults]' 'owners = ["o"]' >"$D2/registry.toml"
+git -C "$D2" add registry.toml
+git -C "$D2" commit -q -m registry
+group new "$G0/rg7" >/dev/null
+out=$(GROUP_REGISTRY=$D2/registry.toml group publish "$G0/rg7")
+check "registry: with no divider the entry goes at the end, after a blank line" [ $? -eq 0 ] '&&' [ "$(sed -n 3p "$D2/registry.toml")" = "" ] '&&' \
+  [ "$(entry remotes/rg7 "$D2/registry.toml" | sed -n 1p)" = '[repos."remotes/rg7"]' ] '&&' [ "$(sed -n 4p "$D2/registry.toml")" = '# Added by `group publish`; edit freely.' ] '&&' \
+  [ "$(tail -n 1 "$D2/registry.toml")" = ']' ] '&&' [ -z "$(git -C "$D2" status --porcelain)" ]
+mkdir -p "$root/nogit"
+printf '%s\n' '[defaults]' >"$root/nogit/registry.toml"
+group new "$G0/rg8" >/dev/null
+n=$(ghn)
+out=$(GROUP_REGISTRY=$root/nogit/registry.toml group publish "$G0/rg8" 2>&1)
+check "registry: a registry in no repository refuses, nothing created" [ $? -eq 1 ] '&&' hasre 'is in no git repository' '&&' [ "$(ghn)" = "$n" ] '&&' [ ! -e "$R/rg8.git" ]
+unset GROUP_REGISTRY
+
 # --- a group that cannot take a commit is not changed
 git -C "$H" checkout -q --detach
 n=$(count "$H")
