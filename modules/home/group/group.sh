@@ -205,7 +205,8 @@ usage: group [-C DIR] [status] [-r] [-a] [--json] the group's members, with -r t
        group doctor --fix [-n] [--no-claude] [--merge-claude] [--sessions-closed]
                                                mend what repositories moved by hand left behind: the places in
                                                the dots.group.rewrite directories, their Claude Code
-                                               folders and the keys of ~/.claude.json; then report what is left
+                                               folders, the keys of ~/.claude.json and a gitfile that
+                                               points nowhere; then report what is left
 NAME is a member's path, or its name in .gitmodules; `papers/survey-beam` goes through the member `papers`.
 The store is GROUP_STORE (dots.group.store), this host's file in it GROUP_STORE_FILE ({host}: the host,
 default hosts/{host}.conf); this host is GROUP_HOST, else its hostname.
@@ -3149,6 +3150,38 @@ cj_pending_add() {
   cj_pending_drop "$1"
   line_add "$cj_pending" "$1"$'\t'"$2"
 }
+# cj_pending_prune: take off the list the pairs that nothing will ever visit, as
+# `doctor --fix` reads them (cj_found_pairs): the old place is there again (the
+# clone moved back), or the new place is gone (it moved on). The keys at the old
+# place, if any are left, are found again by `githubRepoPaths`, or are right again.
+# Said, one line each; with -n only said.
+cj_pending_prune() {
+  local old new why keep="" n=0 shown=0 list=$cj_pending
+  [ -f "$cj_pending" ] || return 0
+  while IFS=$'\t' read -r old new; do
+    [ -n "$old" ] || continue
+    if [ -e "$old" ]; then
+      why="the old place is there again"
+    elif [ ! -d "$new" ]; then
+      why="the new place is gone"
+    else
+      keep+="$old"$'\t'"$new"$'\n'
+      continue
+    fi
+    n=$((n + 1))
+    [ "$shown" -gt 0 ] || blk_head pending "$list"
+    shown=1
+    blk_line "$(tilde "$old") → $(tilde "$new"): $why"
+  done <"$cj_pending"
+  [ "$n" -gt 0 ] || return 0
+  if [ "$dry" = true ]; then
+    blk_do "would drop $n pair(s) there is nothing to do for"
+    return 0
+  fi
+  printf '%s' "$keep" >"$cj_pending"
+  [ -s "$cj_pending" ] || rm -f -- "$cj_pending"
+  blk_do "dropped $n pair(s) there is nothing to do for"
+}
 # cj_open: succeed when no Claude Code session runs anywhere (or --sessions-closed
 # says none does). Otherwise say which and fail (1), or fail (2) when the
 # registry of sessions cannot be read. The text goes under the block's head.
@@ -3637,6 +3670,22 @@ group_act_cmd() { # group_act_cmd fetch|pull|push ARGS...
 #             left (a session was open, or a key at the new place); `doctor
 #             --fix` rewrites them (--merge-claude merges a key that exists at
 #             the new place), unless any session is open. No value is printed.
+#             `doctor --fix` also drops from ~/.cache/group/claude-json-pending
+#             the pairs it would never visit (the old place is there again, or
+#             the new one is gone), saying which.
+#   gitfile   a clone whose `.git` is a file (a submodule git absorbed into its
+#             superproject, a linked worktree) that points at a gitdir that is
+#             not there, so that git cannot read it; `git submodule foreach`
+#             fails for its whole superproject then, so `repos` lists none of
+#             them, and the candidates are found from each clone's .gitmodules.
+#             `doctor --fix` writes the relative path of the one directory
+#             above it that has .git/modules/<its name>, or runs `git worktree
+#             repair` from the clone that lists the worktree; none or several
+#             are said and left, and the file is put back if git still cannot
+#             read the clone
+#   halfgroup a repository named like a group (dots.group.publishPrefix) that
+#             holds submodules not kept like clones, as `demos` was; the hint is
+#             the `group add` that keeps each. Inert with no prefix set
 #   mention   a place named in one of the `mentions` files that no longer
 #             exists: a path under the repos root (absolute, ~/, $HOME/ or
 #             Nix's ${config.home.homeDirectory}/), a VS Code workspace's
@@ -3648,9 +3697,9 @@ group_act_cmd() { # group_act_cmd fetch|pull|push ARGS...
 #             clones it when the workspace is opened), and anything on a line
 #             that says `group doctor: ignore` (an example of a wrong path)
 #   registry  a group here with a remote and no entry in the devlog's registry
-# `--only KIND,...` runs those parts alone (layout, members, parents, claude,
-# claudejson, mentions, rebuild, prose, registry). Exit 0 when nothing is found,
-# 1 when something is.
+# `--only KIND,...` runs those parts alone (layout, members, parents, gitfile,
+# halfgroup, claude, claudejson, mentions, rebuild, prose, registry). Exit 0 when
+# nothing is found, 1 when something is.
 #
 # Printed for a person: one block per finding with a blank line between them,
 # each clause of `what` (joined by "; ") on a line of its own, the hint after an
@@ -3679,6 +3728,7 @@ doctor_clones() {
   for d in "${clone_dirs[@]}"; do
     while IFS= read -r w; do
       [ -z "$w" ] || place_dirs+=("$w")
+      [ -z "$w" ] || wt_of[$w]=$d
     done < <(wt_list "$d")
     u=$(git -C "$d" config --get remote.origin.url 2>/dev/null) || continue
     clone_key[$d]=$(url_key "$u")
@@ -3871,6 +3921,154 @@ doctor_parents() {
     done
     finding parents "$(tilde "$c")" "$what" "group -C $(tilde "$inner") add $(tilde "$c")"
   done < <(printf '%s\n' "${!held[@]}" | LC_ALL=C sort)
+}
+
+# A gitfile that points nowhere. A submodule that git absorbed into its
+# superproject, and a linked worktree, have a `.git` that is a file, `gitdir:
+# PATH`. When PATH is not there (it was absolute and the repository moved, or
+# the repository was moved by hand), git cannot read the clone at all, and every
+# check that asks git about it (its origin, whether it is dirty) goes quiet
+# instead of failing; `repos` calls it clean. Found in forest/artifacts, 2026-12-10.
+# Worse, `git submodule foreach` fails for the whole superproject while one of its
+# submodules is like that, so `repos` lists none of them: the candidates are found
+# from each clone's own .gitmodules (at any depth), not from `clone_dirs` alone.
+# sub_dirs DIR: the directories DIR's .gitmodules names that are checked out, at
+# any depth, whether or not git can read them.
+sub_dirs() {
+  local name path
+  [ -f "$1/.gitmodules" ] || return 0
+  while IFS=$'\t' read -r name path; do
+    [ -n "$path" ] && [ -e "$1/$path/.git" ] || continue
+    printf '%s\n' "$1/$path"
+    sub_dirs "$1/$path"
+  done < <(members "$1")
+}
+# gitfile_dirs: every clone, linked worktree and submodule here, once each.
+gitfile_dirs() {
+  local d
+  {
+    printf '%s\n' "${place_dirs[@]}"
+    for d in "${clone_dirs[@]}"; do sub_dirs "$d"; done
+  } | LC_ALL=C sort -u
+}
+# gitfile_target DIR: where the .git file of DIR sends git, absolute (a relative
+# path is against DIR); fails when DIR's .git is no file, or says no gitdir.
+gitfile_target() {
+  local t
+  [ -f "$1/.git" ] || return 1
+  t=$(sed -n 's/^gitdir: //p' "$1/.git" | head -n 1)
+  [ -n "$t" ] || return 1
+  case $t in /*) printf '%s\n' "$t" ;; *) printf '%s\n' "$1/$t" ;; esac
+}
+# gitfile_plan DIR TARGET: what would mend it, never guessed, as `gf_new` (the
+# relative path a submodule's gitfile should hold: the one directory above DIR
+# that has .git/modules/<the name in TARGET>), or `gf_main` (a linked worktree:
+# the clone that lists it, whose `git worktree repair` does it), or `gf_why`
+# (the reason there is none).
+gf_new="" gf_main="" gf_why=""
+declare -A wt_of=() # linked worktree -> the clone that lists it
+gitfile_plan() {
+  local d=$1 t=$2 name p cands=()
+  gf_new="" gf_main="" gf_why=""
+  case $t in
+    */.git/modules/*)
+      name=${t#*/.git/modules/}
+      p=$(dirname -- "$d")
+      while [ -n "$p" ] && [ "$p" != / ]; do
+        [ ! -d "$p/.git/modules/$name" ] || cands+=("$p")
+        p=$(dirname -- "$p")
+      done
+      case ${#cands[@]} in
+        1) gf_new=$(realpath -m --relative-to="$d" "${cands[0]}/.git/modules/$name") ;;
+        0) gf_why="no directory above it has .git/modules/$name" ;;
+        *) gf_why="${#cands[@]} directories above it have .git/modules/$name ($(tilde_list "${cands[@]}")): which one is it?" ;;
+      esac
+      ;;
+    */.git/worktrees/*)
+      if [ -n "${wt_of[$d]:-}" ]; then gf_main=${wt_of[$d]}; else gf_why="no clone here lists it as a worktree"; fi
+      ;;
+    *) gf_why="it points into no .git/modules or .git/worktrees folder, so there is nothing to look for" ;;
+  esac
+}
+doctor_gitfile() {
+  local d t what hint
+  while IFS= read -r d; do
+    t=$(gitfile_target "$d") || continue
+    [ ! -d "$t" ] || continue
+    gitfile_plan "$d" "$t"
+    what="its .git file points at $(tilde "$t"), which is not there: git cannot read this clone, so the checks that ask git about it see nothing"
+    hint=""
+    if [ -n "$gf_new" ]; then
+      hint="group doctor --fix (writes gitdir: $gf_new)"
+    elif [ -n "$gf_main" ]; then
+      hint="group doctor --fix (git -C $(tilde "$gf_main") worktree repair $(tilde "$d"))"
+    else
+      what+="; $gf_why"
+    fi
+    finding gitfile "$(tilde "$d")" "$what" "$hint"
+  done < <(gitfile_dirs)
+}
+# doctor_fix_gitfile: the mend above, for each, checked: git must read the clone
+# afterwards (it is its own, top level included), or the file is put back as it
+# was. Said with what the file held, so that it can be undone by hand.
+doctor_fix_gitfile() {
+  local d t old status=0
+  while IFS= read -r d; do
+    t=$(gitfile_target "$d") || continue
+    [ ! -d "$t" ] || continue
+    gitfile_plan "$d" "$t"
+    blk_head gitfile "$d"
+    blk_line "its .git file says gitdir: $(tilde "$t"), which is not there"
+    if [ -z "$gf_new" ] && [ -z "$gf_main" ]; then
+      blk_no "left as it is: $gf_why"
+      status=1
+      continue
+    fi
+    if [ "$dry" = true ]; then
+      if [ -n "$gf_new" ]; then blk_do "would write gitdir: $gf_new"; else blk_do "would run git -C $(tilde "$gf_main") worktree repair $(tilde "$d")"; fi
+      continue
+    fi
+    old=$(cat -- "$d/.git")
+    if [ -n "$gf_new" ]; then
+      printf 'gitdir: %s\n' "$gf_new" >"$d/.git"
+    else
+      git -C "$gf_main" worktree repair "$d" >/dev/null 2>&1
+    fi
+    if git -C "$d" rev-parse --git-dir >/dev/null 2>&1 && [ "$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" = "$(realpath -- "$d")" ]; then
+      if [ -n "$gf_new" ]; then blk_do "wrote gitdir: $gf_new; git reads it now (it said: $old)"; else blk_do "git -C $(tilde "$gf_main") worktree repair: git reads it now (it said: $old)"; fi
+    else
+      printf '%s\n' "$old" >"$d/.git"
+      blk_no "left as it is: git still cannot read it after the change (the file is as it was)"
+      status=1
+    fi
+  done < <(gitfile_dirs)
+  return "$status"
+}
+
+# A repository named like a group (the prefix `publish` puts before a group's
+# folder name, dots.group.publishPrefix) is one the tool made as a group. When it
+# holds submodules that are not kept like clones, it is half converted: `group`
+# leaves it out of everything group-shaped (status, record, doctor), which is how
+# `demos` stayed unrecorded. Any other repository that holds submodules is a
+# member or an ordinary repository with submodules: nothing is said of it. Inert
+# when no prefix is set.
+doctor_halfgroup() {
+  local d k name path left cmds
+  [ -n "$publish_prefix" ] || return 0
+  for d in "${clone_dirs[@]}"; do
+    k=${clone_key[$d]:-}
+    case ${k#*/} in "$publish_prefix"*) ;; *) continue ;; esac
+    [ -f "$d/.gitmodules" ] || continue
+    left="" cmds=""
+    while IFS=$'\t' read -r name path; do
+      [ -n "$name" ] || continue
+      kept "$d" "$name" && continue
+      left+="${left:+, }$path"
+      cmds+="${cmds:+ && }group -C $(tilde "$d") add $(tilde "$d/$path")"
+    done < <(members "$d")
+    [ -n "$left" ] || continue
+    finding halfgroup "$(tilde "$d")" "named like a group ($k), but it holds submodules that are not kept like clones: $left; group leaves them out of status, record and doctor" "$cmds"
+  done
 }
 
 # Claude Code's project folders: the directory each was kept for, as the
@@ -4394,17 +4592,19 @@ doctor_fix_claude() {
 doctor_fix_claudejson() {
   local pairs
   [ "$claude_off" = false ] || return 0
+  cj_pending_prune
   [ -f "$claude_json" ] || return 0
   pairs=$(cj_found_pairs)
   [ -n "$pairs" ] || return 0
   cj_carry "$pairs"
 }
-# doctor_fix ONLY: all three, for the parts ONLY names (all of them when empty).
+# doctor_fix ONLY: all four, for the parts ONLY names (all of them when empty).
 doctor_fix() {
   local status=0
   if [[ -z $1 || ",$1," == *",mentions,"* ]]; then doctor_fix_places || status=1; fi
   if [[ -z $1 || ",$1," == *",claude,"* ]]; then doctor_fix_claude || status=1; fi
   if [[ -z $1 || ",$1," == *",claudejson,"* ]]; then doctor_fix_claudejson || status=1; fi
+  if [[ -z $1 || ",$1," == *",gitfile,"* ]]; then doctor_fix_gitfile || status=1; fi
   return "$status"
 }
 
@@ -4417,7 +4617,7 @@ doctor_print() {
   jq -r --arg e "$e" --arg n "$n" '
     def c($code): if $e == "" then "" else $e + "[" + $code + "m" end;
     def off: c("0");
-    def kindc: {layout: "1;35", carry: "1;35", member: "1;34", parents: "1;34", claude: "1;34", claudejson: "1;34", mention: "1;33", rebuild: "1;33", prose: "1;33", registry: "1;31"}[.] // "1";
+    def kindc: {layout: "1;35", carry: "1;35", member: "1;34", parents: "1;34", claude: "1;34", claudejson: "1;34", gitfile: "1;35", halfgroup: "1;31", mention: "1;33", rebuild: "1;33", prose: "1;33", registry: "1;31"}[.] // "1";
     def paths: if $e == "" then . else gsub("(?<s>^|[ (])(?<p>~?/[^ ,;()]*[^ ,;().:])"; .s + c("36") + .p + off) end;
     (map(
       (.kind as $k | c($k | kindc) + $k + off) + "  " + c("1") + .place + off + "\n"
@@ -4457,7 +4657,7 @@ doctor_cmd() {
   doctor_clones
   # What is mended first, so that the report is of what is left. With -n the
   # report would still list what the mending would have done: it is not made.
-  if [ "$fix" = true ] && [[ -z $only || ",$only," == *",mentions,"* || ",$only," == *",claude,"* || ",$only," == *",claudejson,"* ]]; then
+  if [ "$fix" = true ] && [[ -z $only || ",$only," == *",mentions,"* || ",$only," == *",claude,"* || ",$only," == *",claudejson,"* || ",$only," == *",gitfile,"* ]]; then
     if [ "$json" = true ]; then doctor_fix "$only" >&2 || fixed=1; else doctor_fix "$only" || fixed=1; fi
     if [ "$dry" = true ]; then
       echo
@@ -4465,9 +4665,9 @@ doctor_cmd() {
       return "$fixed"
     fi
   elif [ "$fix" = true ]; then
-    echo "nothing to mend in $only: --fix mends the places in the rewrite directories (mentions), Claude's folders (claude) and the keys of ~/.claude.json (claudejson)"
+    echo "nothing to mend in $only: --fix mends the places in the rewrite directories (mentions), Claude's folders (claude), the keys of ~/.claude.json (claudejson) and a gitfile that points nowhere (gitfile)"
   fi
-  for part in layout members parents claude claudejson mentions rebuild prose registry; do
+  for part in layout members parents gitfile halfgroup claude claudejson mentions rebuild prose registry; do
     [[ -z $only || ",$only," == *",$part,"* ]] || continue
     # The text is read when asked for: most of what is in it is history.
     [ "$part" != prose ] || [ "$prose" = true ] || [[ ",$only," == *",prose,"* ]] || continue

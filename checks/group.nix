@@ -29,6 +29,11 @@
 # is printed; left for an open session or a key at the new place, merged with
 # --merge-claude, found for a hand move by the clone's name) under a throwaway
 # $HOME.
+#
+# group-doctor-git: the `gitfile` kind of `group doctor` (a submodule or linked worktree
+# whose `.git` file points nowhere, found and mended, checked, never guessed) and the
+# `halfgroup` kind (a `group-` repository holding submodules not kept like clones),
+# with real repositories under a throwaway $HOME.
 {inputs}: let
   pkgs = inputs.nixpkgs.legacyPackages.x86_64-linux;
   group = import ../modules/home/group/package.nix {inherit pkgs;};
@@ -56,6 +61,10 @@ in {
   '';
   group-claudejson = pkgs.runCommand "group-claudejson-behaviour" {nativeBuildInputs = [group repos pkgs.git pkgs.jq];} ''
     bash ${./group-claudejson-test.sh}
+    touch $out
+  '';
+  group-doctor-git = pkgs.runCommand "group-doctor-git-behaviour" {nativeBuildInputs = [group repos pkgs.git pkgs.jq];} ''
+    bash ${./group-doctor-git-test.sh}
     touch $out
   '';
 }
