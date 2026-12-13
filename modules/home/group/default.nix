@@ -130,11 +130,26 @@ in {
       '';
     };
 
+    registry = lib.mkOption {
+      type = lib.types.nullOr (lib.types.strMatching "/.+");
+      default = null;
+      example = lib.literalExpression ''"''${config.home.homeDirectory}/Documents/git/thecathe/devlog/registry.toml"'';
+      description = ''
+        A file with a `[repos."owner/name"]` table for each repository whose
+        facts cannot be read from the repository itself (the registry of a
+        devlog). `group doctor` wants an entry there for every group with a
+        remote, and `group publish` adds one. Unset, `group` neither checks nor
+        writes a registry. (This was read from the devlog module's clone
+        directory until that module left dots; a host that has such a registry
+        sets this to it.)
+      '';
+    };
+
     package = lib.mkOption {
       type = lib.types.package;
       default = import ./package.nix {
         inherit pkgs;
-        inherit (cfg) store storeFile host mentions publishPrefix rewrite prose;
+        inherit (cfg) store storeFile host mentions registry publishPrefix rewrite prose;
         # References and group actions go through `repos` (where, --only):
         # the one dots.repos installs, with its root, when it is on.
         repos =
@@ -144,12 +159,6 @@ in {
         reposRoot =
           if config.dots.repos.enable or false
           then config.dots.repos.root
-          else null;
-        # `group doctor` checks that every group with a remote has an entry, and
-        # `group publish` writes it.
-        registry =
-          if (config.dots.devlog.dir or null) != null
-          then "${config.dots.devlog.dir}/registry.toml"
           else null;
       };
       defaultText = lib.literalMD "the `group` CLI built from group.sh";

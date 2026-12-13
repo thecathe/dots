@@ -72,7 +72,6 @@
   #    plain import, and turning one on adds what it adds;
   #  - the OptIn areas, off by default as well, which have checks of their own
   #    (servicesCli is on only where there is a dots.services entry: consumer-services).
-  # (devlog has no switch: a clone directory gates it.)
   hasPackage = name: pkgsList: lib.any (p: lib.getName p == name) pkgsList;
   homeAreas = {
     dank = c: c.programs.dank-material-shell.enable;
@@ -96,7 +95,6 @@
     packages = c: hasPackage "wget" c.home.packages;
   };
   homeOffByDefault = {
-    claude = c: c.programs.claude-code.enable;
     obsidian = c: c.programs.obsidian.enable;
   };
   homeOptIn = ["vscode" "dictation" "globalprotect" "repos" "group" "rebuild" "servicesCli" "epi"];
@@ -116,7 +114,6 @@
     zsh = c: c.programs.zsh.enable;
   };
   nixosOffByDefault = {
-    claude = c: hasPackage "claude-code" c.environment.systemPackages;
     media = c: hasPackage "strawberry" c.environment.systemPackages;
     tailscale = c: c.services.tailscale.enable;
   };
@@ -152,12 +149,10 @@ in {
   # default location (or a bare $HOME/dots) written out by hand. Scripts are read
   # back from the store (a few bytes each), so what is checked is what would run.
   module-sets-checkout = let
-    # Claude is off by default but writes into the checkout, so this turns it on to cover it.
     moved = home [
       dots.homeModules.default
       {
         dots.checkout = "/srv/dots";
-        dots.claude.enable = true;
       }
     ];
     stale = text: lib.hasInfix "/home/consumer/dots" text || lib.hasInfix "$HOME/dots" text || lib.hasInfix "%h/dots" text || lib.hasInfix "~/dots" text;
@@ -171,7 +166,6 @@ in {
       "dank settings seed" = script (execStart moved.systemd.user.services.dank-settings-repair);
       "dank dock reset" = script (lib.head (lib.toList moved.systemd.user.services.dms.Service.ExecStartPre));
       "dank session seed" = moved.home.activation.dankMaterialShellSession.data;
-      "claude settings link" = moved.home.activation.claudeCodeSettings.data;
       "zsh PATH and aliases" = moved.programs.zsh.initContent;
       "kitty nvim binding" = moved.programs.kitty.keybindings."ctrl+shift+d";
       "dank settings path unit" = lib.concatStrings moved.systemd.user.paths.dank-settings-repair.Path.PathModified;

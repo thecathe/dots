@@ -17,7 +17,6 @@
     ./gpu-screen-recorder.nix
     ./nix-ld.nix
     ./vscode.nix
-    ./claude.nix
     ./network-sharing.nix
     ./tailscale.nix
     ./stylix.nix
