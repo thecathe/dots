@@ -201,8 +201,6 @@
       import ./checks/consumer.nix {inherit inputs;}
       // import ./checks/module-sets.nix {inherit inputs;}
       // import ./checks/templates.nix {inherit inputs;}
-      // import ./checks/dlsync.nix {inherit inputs;}
-      // import ./checks/orient.nix {inherit inputs;}
       // import ./checks/repos.nix {inherit inputs;}
       // import ./checks/group.nix {inherit inputs;}
       // import ./checks/services.nix {inherit inputs;}

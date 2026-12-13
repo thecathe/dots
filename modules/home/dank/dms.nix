@@ -727,7 +727,7 @@ in {
 
     # session.json churns on almost every UI interaction, so the live file is gitignored
     # (modules/home/dank/session.local.json) and only seeded once from the tracked
-    # modules/home/dank/session.json default, mirroring modules/home/claude/default.nix.
+    # modules/home/dank/session.json default.
     home.activation.dankMaterialShellSession = lib.hm.dag.entryAfter ["writeBoundary"] ''
       target="${config.dots.checkout}/modules/home/dank/session.local.json"
       if [ ! -e "$target" ]; then

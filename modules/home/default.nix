@@ -23,8 +23,6 @@
     # ./hyprland
     ./vscode
     ./obsidian
-    ./claude
-    ./devlog
     ./opam
     ./globalprotect
     ./dictation
@@ -43,9 +41,9 @@
 
   # Every area of this set has a `dots.<area>.enable` switch: turn one off to leave that
   # area out (a laptop without the desktop shell, say). Most are on by default. Off by
-  # default are the areas that are personal or reach beyond the machine (claude,
-  # obsidian) and those that were always opt-in (vscode, dictation, globalprotect,
-  # repos, group, rebuild, epi), each with its own `enable`; devlog is gated by its clone directory, and
+  # default are the areas that are personal or reach beyond the machine (obsidian)
+  # and those that were always opt-in (vscode, dictation, globalprotect,
+  # repos, group, rebuild, epi), each with its own `enable`, and
   # this set turns vscode on. flameshot is on by default. The `services` command is on
   # wherever there is a dots.services entry (dots.servicesCli.enable).
   options.dots.packages.enable = lib.mkEnableOption "dots' general-purpose package list (the tools in home.packages below)" // {default = true;};
