@@ -3,7 +3,8 @@
 # user's own (home-manager), with whether each is up and a click to switch it.
 # Statuses are checked only when the menu opens, by one generated script. A
 # service with `actions` also gets a "..." button on its row listing them, and
-# one with a `detail` shows that word on its row while it is up.
+# one with a `detail` shows that word on its row while it is up. A click waits for
+# `up` or `down` as long as the service's `switchTimeout` says (ten seconds by default).
 {
   config,
   lib,
@@ -82,6 +83,8 @@ in {
           lib.mapAttrsToList (name: s: {
             inherit name;
             inherit (s) label icon up down;
+            # in milliseconds, as Proc.runCommand takes it
+            switchTimeoutMs = s.switchTimeout * 1000;
             actions =
               map (a: {
                 inherit (a) label icon requiresUp;

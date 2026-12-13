@@ -474,7 +474,10 @@
           }
         ];
       };
-      beta = entry {id = "rec";};
+      beta = entry {
+        id = "rec";
+        switchTimeout = 200;
+      };
     };
     on = (consumerConfig [servicesModule {dots.services = entries;}]).config;
     named =
@@ -515,6 +518,10 @@
     "consumer-services: the package is not package.nix built from the manifest";
     assert lib.assertMsg (on.dots.servicesCli.package.drvPath != named.dots.servicesCli.package.drvPath)
     "consumer-services: a different name and limit built the same package";
+    assert lib.assertMsg (on.dots.services.alpha.switchTimeout == 10 && on.dots.services.beta.switchTimeout == 200)
+    "consumer-services: the menu's switch limit is not 10 seconds unless set";
+    assert lib.assertMsg (!(builtins.tryEval (consumerConfig [servicesModule {dots.services = entries // {gamma = entry {switchTimeout = 0;};};}]).config.dots.services.gamma.switchTimeout).success)
+    "consumer-services: a switch limit of 0 seconds was accepted (a type error shows only when the value is read)";
     assert lib.assertMsg (fails [{dots.services = entries // {gamma = entry {id = "alpha";};};}])
     "consumer-services: two services with one id evaluated";
     assert lib.assertMsg (fails [{dots.services = entries // {gamma = entry {short = "alpha";};};}])

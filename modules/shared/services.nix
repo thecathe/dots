@@ -6,8 +6,9 @@
 #     actions and `detail` (modules/home/services),
 #   - the list the DMS services menu shows (modules/home/dank/services-menu.nix),
 #     where an entry's optional `actions` (e.g. "attach to its console") are
-#     listed behind a "..." button on its row, and its optional `detail` (what
-#     it is doing right now) replaces "up" on the row,
+#     listed behind a "..." button on its row, its optional `detail` (what
+#     it is doing right now) replaces "up" on the row, and its `switchTimeout`
+#     says how long a click may wait for `up` or `down`,
 #   - on NixOS, a polkit rule letting the dots user start and stop the entry's
 #     system unit without a password (modules/nixos/services.nix).
 # Imported by both the NixOS and the home-manager module sets: NixOS entries
@@ -155,6 +156,19 @@
           word in the error colour in place of "up". It runs after `status`
           succeeds, each time the menu opens, so keep it cheap. The menu and
           the `services` CLI use it.
+        '';
+      };
+      switchTimeout = mkOption {
+        type = types.ints.positive;
+        default = 10;
+        example = 200;
+        description = ''
+          How many seconds the services menu waits for `up` or `down` to finish
+          before it reports the switch as failed (it then also stops the command it
+          started). Ten suits a command that returns at once; raise it for a
+          service whose stop takes longer, to a little above what the service
+          itself allows (a unit with `TimeoutStopSec = "3min"`: 200). Only the menu
+          reads it; the `services` CLI waits as long as the command takes.
         '';
       };
       actions = mkOption {

@@ -18,7 +18,7 @@ TestCase {
     readonly property var data: ({
         statusCommand: "/bin/status",
         services: [
-            { name: "tailscale", label: "Tailscale", icon: "vpn_lock", up: ["ts", "up"], down: ["ts", "down"], actions: [] },
+            { name: "tailscale", label: "Tailscale", icon: "vpn_lock", up: ["ts", "up"], down: ["ts", "down"], actions: [], switchTimeoutMs: 200000 },
             { name: "gp", label: "GlobalProtect", icon: "vpn_key", up: ["gp", "up"], down: ["gp", "down"],
               actions: [{ label: "Reattach", icon: "terminal", argv: ["kitty", "--detach", "gp", "attach"] }] },
             { name: "mc", label: "Minecraft", icon: "sports_esports", up: ["mc", "up"], down: ["mc", "down"],
@@ -197,6 +197,17 @@ TestCase {
         compare(JSON.stringify(t[1].command), JSON.stringify(["ts", "down"]));
         // each toggle is followed by a fresh status check
         compare(Proc.calls.filter(c => c.id === "dotsServices.status").length, 3);
+    }
+
+    // A click waits for up/down as long as the service's own limit says (a service that stops slowly sets a long one),
+    // and ten seconds, DMS's default, where the settings carry none.
+    function test_toggle_waits_as_long_as_the_service_says() {
+        clickRowBody("GlobalProtect"); wait(30);      // no limit in its settings
+        clickRowBody("Tailscale"); wait(30);          // 200 s
+        const t = toggles();
+        compare(t.length, 2);
+        compare(t[0].timeout, 10000);
+        compare(t[1].timeout, 200000);
     }
 
     function test_reopening_the_popout_collapses_actions() {

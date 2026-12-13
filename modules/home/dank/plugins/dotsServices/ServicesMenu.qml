@@ -55,12 +55,14 @@ PluginComponent {
             return;
         const wasUp = states[service.name] === true;
         busy = service.name;
+        // How long to wait for the command: the service's own limit (dots.services.<name>.switchTimeout), or
+        // 10 s, DMS's default, from settings that carry none. Past it DMS stops the command and reports exit 124.
         Proc.runCommand("dotsServices.toggle." + service.name, wasUp ? service.down : service.up, (stdout, exitCode) => {
             if (exitCode !== 0)
                 ToastService.showError(service.label + ": " + (wasUp ? "stopping" : "starting") + " failed (exit " + exitCode + ")");
             busy = "";
             refresh();
-        }, 0);
+        }, 0, service.switchTimeoutMs || 10000);
     }
 
     // Fire and forget: a terminal action returns at once (kitty --detach), and a
