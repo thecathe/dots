@@ -137,6 +137,16 @@
         }
       ]).config;
     off = (consumerConfig [dictationModule]).config;
+    quiet =
+      (consumerConfig [
+        dictationModule
+        {
+          dots.dictation = {
+            enable = true;
+            notifyOnFallback = false;
+          };
+        }
+      ]).config;
     settings = on.dots.dictation.settings;
   in
     assert lib.assertMsg (settings.engine == "parakeet" && settings.parakeet.model_type == "tdt")
@@ -161,9 +171,33 @@
     "consumer-dictation: no config file is installed";
     assert lib.assertMsg (lib.hasInfix "dictation-binds.kdl" on.wayland.windowManager.niri.extraConfig)
     "consumer-dictation: niri does not include the bind file";
-    assert lib.assertMsg (!(off.systemd.user.services ? voxtype) && !(off.xdg.configFile ? "voxtype/config.toml") && !(lib.hasInfix "dictation" off.wayland.windowManager.niri.extraConfig))
+    assert lib.assertMsg (!(off.systemd.user.services ? voxtype) && !(off.systemd.user.services ? voxtype-fallback-notice) && !(off.xdg.configFile ? "voxtype/config.toml") && !(lib.hasInfix "dictation" off.wayland.windowManager.niri.extraConfig))
     "consumer-dictation: the disabled module still adds a unit, a config file or a niri include";
+    # The fallback notice: on by default; not created when there is no fallback
+    # (output.mode is not "type") or when switched off.
+    assert lib.assertMsg (on.systemd.user.services ? voxtype-fallback-notice)
+    "consumer-dictation: no fallback notice service by default";
+    assert lib.assertMsg (!(custom.systemd.user.services ? voxtype-fallback-notice))
+    "consumer-dictation: a fallback notice service exists although output.mode is \"clipboard\" (there is no fallback)";
+    assert lib.assertMsg (!(quiet.systemd.user.services ? voxtype-fallback-notice))
+    "consumer-dictation: dots.dictation.notifyOnFallback = false still creates the service";
       check "consumer-dictation-evaluates" [dictationModule {dots.dictation.enable = true;}];
+
+  # The fallback notice reacts to two lines in voxtype's log (log-lines.nix). Fail
+  # if the voxtype in use no longer contains them in its source, as a nixpkgs update
+  # that rewords one would otherwise silently turn the notification off.
+  dictationLogLines = let
+    lib = inputs.nixpkgs.lib;
+    lines = import "${dots}/modules/home/dictation/log-lines.nix";
+    src = (consumerConfig [dictationModule {dots.dictation.enable = true;}]).config.dots.dictation.package.src;
+  in
+    pkgs.runCommand "consumer-dictation-log-lines" {} ''
+      ${lib.concatMapStringsSep "\n" (l: ''
+        grep -qF ${lib.escapeShellArg l.text} ${src}/${l.file} \
+          || { echo "voxtype's source no longer has: ${l.text} (in ${l.file})"; exit 1; }
+      '') (lib.attrValues lines)}
+      touch $out
+    '';
 
   # The flameshot module imported by path on its own. Enabled, it must run the
   # daemon as a user unit (a short-lived `flameshot gui` would take the pins and
@@ -332,6 +366,80 @@
         consumer [flameshotModule {dots.flameshot.enable = true;}] + consumer multiModules + consumer laptopModules + consumer bothModules
       ));
 
+  # Continuous dictation (the session half of the same module). The supervisor learns that
+  # a chunk produced text from the daemon's pre_output_command hook, and chunks are joined
+  # by append_text, so both have to be in the generated config; the unit must not start by
+  # itself and must end with the daemon; Mod+D has to keep doing `record toggle` when
+  # sessions are off. The bind file's text is only known once built, so the last part is a
+  # (tiny) build that greps it.
+  dictationSessionConsumer = let
+    lib = inputs.nixpkgs.lib;
+    mk = extra: (consumerConfig [dictationModule {dots.dictation.enable = true;} extra]).config;
+    on = mk {};
+    noSession = mk {dots.dictation.session.enable = false;};
+    noSeparator = mk {dots.dictation.separator = null;};
+    rebound = mk {
+      dots.dictation = {
+        bind = "Mod+Alt+D";
+        session.bind = "Mod+Alt+S";
+        session.commitBind = "Mod+Alt+C";
+      };
+    };
+    ownHook = mk {dots.dictation.settings.output.pre_output_command = "true";};
+    hostSeparator = mk {dots.dictation.settings.output.append_text = "\n";};
+    plainTyping = mk {dots.dictation.typeDelayMs = null;};
+    slowTyping = mk {dots.dictation.typeDelayMs = 4;};
+    hostDelay = mk {dots.dictation.settings.output.type_delay_ms = 3;};
+    out = on.dots.dictation.settings.output;
+    unit = on.systemd.user.services.voxtype-session;
+    extra = c: c.wayland.windowManager.niri.extraConfig;
+  in
+    assert lib.assertMsg (out.append_text == " ")
+    "consumer-dictation-session: chunks are not joined by a space (append_text)";
+    assert lib.assertMsg (lib.hasInfix "/bin/touch" out.pre_output_command && lib.hasSuffix "/dictation/typed\"" out.pre_output_command)
+    "consumer-dictation-session: the daemon's pre_output_command does not touch the file the supervisor looks for";
+    assert lib.assertMsg (lib.hasSuffix "/bin/dictation-ctl supervise" (lib.head unit.Service.ExecStart))
+    "consumer-dictation-session: the session unit does not run `dictation-ctl supervise`";
+    assert lib.assertMsg (unit.Unit.PartOf == ["voxtype.service"] && unit.Unit.After == ["voxtype.service"])
+    "consumer-dictation-session: restarting the daemon would leave the session running against it";
+    assert lib.assertMsg (!(unit ? Install))
+    "consumer-dictation-session: the session unit would start at login";
+    assert lib.assertMsg (lib.hasSuffix "/bin/rm -f %t/dictation/session" (lib.concatStrings (lib.toList unit.Service.ExecStopPost)))
+    "consumer-dictation-session: a killed supervisor would leave its marker behind (the next Mod+D would only clear it)";
+    assert lib.assertMsg (!(noSession.systemd.user.services ? voxtype-session) && !(noSession.dots.dictation.settings.output ? pre_output_command))
+    "consumer-dictation-session: with sessions off there is still a session unit or a hook";
+    assert lib.assertMsg (!(noSeparator.dots.dictation.settings.output ? append_text))
+    "consumer-dictation-session: separator = null still sets append_text";
+    assert lib.assertMsg (hostSeparator.dots.dictation.settings.output.append_text == "\n")
+    "consumer-dictation-session: a host's own append_text does not replace the default";
+    assert lib.assertMsg (out.type_delay_ms == 1)
+    "consumer-dictation-session: dotool is not told to type fast by default (type_delay_ms)";
+    assert lib.assertMsg (!(plainTyping.dots.dictation.settings.output ? type_delay_ms) && slowTyping.dots.dictation.settings.output.type_delay_ms == 4 && hostDelay.dots.dictation.settings.output.type_delay_ms == 3)
+    "consumer-dictation-session: typeDelayMs = null still sets a delay, the option is ignored, or a host's own type_delay_ms does not replace it";
+    assert lib.assertMsg (!(builtins.tryEval (builtins.deepSeq ownHook.dots.dictation.settings true)).success)
+    "consumer-dictation-session: a host's own pre_output_command and the session hook did not clash (the session would silently stop continuing)";
+      pkgs.runCommand "consumer-dictation-session" {
+        onExtra = extra on;
+        offExtra = extra noSession;
+        reboundExtra = extra rebound;
+      } ''
+        include() { sed -n 's/.*include "\(.*\)".*/\1/p' <<<"$1"; }
+        on=$(include "$onExtra"); off=$(include "$offExtra"); re=$(include "$reboundExtra")
+        fail() { echo "consumer-dictation-session: $1" >&2; echo "--- $2" >&2; cat "$2" >&2; exit 1; }
+        has() { grep -qE "$1" "$2" || fail "$3" "$2"; }
+        hasnt() { ! grep -qE "$1" "$2" || fail "$3" "$2"; }
+
+        has '^ *Mod\+D repeat=false .*dictation-ctl" "dictate"' "$on" "Mod+D does not go through dictation-ctl dictate"
+        has '^ *Mod\+Shift\+D repeat=false .*dictation-ctl" "session"' "$on" "no session key"
+        has '^ *Mod\+Ctrl\+D repeat=false .*dictation-ctl" "commit"' "$on" "no commit key"
+        has '^ *Mod\+D repeat=false .*/bin/voxtype" "record" "toggle"' "$off" "with sessions off Mod+D is not voxtype record toggle"
+        hasnt 'Shift\+D|Ctrl\+D|dictation-ctl' "$off" "with sessions off there are still session binds"
+        has '^ *Mod\+Alt\+D .*"dictate"' "$re" "dots.dictation.bind was ignored"
+        has '^ *Mod\+Alt\+S .*"session"' "$re" "dots.dictation.session.bind was ignored"
+        has '^ *Mod\+Alt\+C .*"commit"' "$re" "dots.dictation.session.commitBind was ignored"
+        touch $out
+      '';
+
   # The DMS bar indicator for dictation (modules/home/dank/dictation-status.nix) next
   # to the dictation module, with the DMS plugin options stood in for by a bare
   # attribute set (the real ones come from DMS's own home-manager module, which this
@@ -362,7 +470,7 @@
         {
           dots.dictation = {
             enable = true;
-            settings.audio.max_duration_secs = 180;
+            settings.audio.max_duration_secs = 90;
           };
         }
       ]).config;
@@ -386,9 +494,9 @@
     "consumer-dictation-widget: the plugin is installed although dictation is off";
     assert lib.assertMsg inABar
     "consumer-dictation-widget: no bar in settings.json lists the dictationStatus widget";
-    assert lib.assertMsg (plugin.settings.maxDurationSecs == 60)
-    "consumer-dictation-widget: with no host setting, the widget is not told voxtype's default limit of 60 s (${builtins.toJSON plugin.settings.maxDurationSecs})";
-    assert lib.assertMsg (customPlugin.settings.maxDurationSecs == 180 && custom.dots.dictation.settings.audio.max_duration_secs == customPlugin.settings.maxDurationSecs)
+    assert lib.assertMsg (plugin.settings.maxDurationSecs == 180)
+    "consumer-dictation-widget: with no host setting, the widget is not told the module's default limit of 180 s (${builtins.toJSON plugin.settings.maxDurationSecs})";
+    assert lib.assertMsg (customPlugin.settings.maxDurationSecs == 90 && custom.dots.dictation.settings.audio.max_duration_secs == customPlugin.settings.maxDurationSecs)
     "consumer-dictation-widget: a host's audio.max_duration_secs does not reach the widget, or disagrees with the daemon's config";
       check "consumer-dictation-widget-evaluates" modulesOn;
 
@@ -595,6 +703,10 @@ in {
   consumer-globalprotect = globalprotectConsumer;
   # The dictation module alone, by path.
   consumer-dictation = dictationConsumer;
+  # Its continuous-dictation half: hook, separator, session unit and binds.
+  consumer-dictation-session = dictationSessionConsumer;
+  # ... and the voxtype log lines it relies on, checked against voxtype's source.
+  consumer-dictation-log-lines = dictationLogLines;
   # The dictation bar indicator next to it, with DMS's plugin options stubbed.
   consumer-dictation-widget = dictationWidgetConsumer;
   # The flameshot module alone, by path.
