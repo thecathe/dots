@@ -512,6 +512,11 @@ in {
       # The control centre's tiles, their order and widths: depends on the
       # hardware (a battery tile on a laptop, disk usage on the desktop).
       "controlCenterWidgets"
+      # Which connection the network widget prefers ("auto" is DMS's default, so
+      # absent means auto): a fact about the machine's hardware (ethernet on the
+      # desktop, a choice on a laptop). It sat as an uncommitted line on two hosts,
+      # and a pull that reset the file lost it (worklaptop, 2026-12-13).
+      "networkPreference"
     ];
 
     # The overlay is read by name, so a key that nothing handles would be
