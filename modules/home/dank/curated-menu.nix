@@ -51,54 +51,10 @@
 
   # Generator for the "Display profiles" submenu (`menu` prints its entries as
   # JSON, read fresh each time the submenu opens), and the actions those
-  # entries run, which report DMS's answer as a toast. Goes through DMS's
-  # `outputs` IPC, the documented interface, not its internal QML state.
-  dankDisplayProfiles = pkgs.writeShellScriptBin "dank-display-profiles" ''
-    set -u
-    self=$(readlink -f "$0")
-    dms=${dms}
-    report() { # $1: IPC reply; PROFILE_SET_SUCCESS is the only success shape
-      case "$1" in
-        PROFILE_SET_SUCCESS:*) "$dms" ipc call toast info "Display profile:''${1#PROFILE_SET_SUCCESS:}" >/dev/null ;;
-        *) "$dms" ipc call toast error "$1" >/dev/null ;;
-      esac
-    }
-
-    case "''${1:-}" in
-      menu)
-        # listProfiles prints "No profiles configured" or one line per
-        # profile: NAME[ [active,matched]] -> ["DP-1",...]
-        list=$("$dms" ipc call outputs listProfiles)
-        auto=$("$dms" ipc call outputs status | ${pkgs.gnused}/bin/sed -n 's/^auto: //p')
-        printf '%s\n' "$list" | ${pkgs.jq}/bin/jq -R -s \
-          --arg self "$self" --arg dms "$dms" --arg auto "$auto" '
-          [split("\n")[] | select(test(" -> \\[")) |
-            capture("^(?<name>.*?)(?: \\[(?<flags>[a-z,]+)\\])? -> \\[.*\\]$")] as $p
-          | if ($p | length) == 0 then
-              [{key: "d", label: "No display profiles: open Display configuration",
-                icon: "display_settings",
-                command: [$dms, "ipc", "call", "settings", "openWith", "display_config"]}]
-            else
-              [{key: "n", label: "Next profile", icon: "sync", command: [$self, "cycle"]},
-               {key: "a", label: "Automatic selection: \($auto) (toggle)", icon: "auto_mode",
-                command: [$self, "auto"]}]
-              + [$p | to_entries[]
-                 | ((.value.flags // "") | split(",") | any(. == "active")) as $active
-                 | {key: (if .key < 9 then (.key + 1 | tostring) else "" end),
-                    label: (.value.name + (if $active then " (active)" else "" end)),
-                    icon: (if $active then "check_circle" else "monitor" end),
-                    command: [$self, "set", .value.name]}]
-            end'
-        ;;
-      set) report "$("$dms" ipc call outputs setProfile "''${2:?profile name}")" ;;
-      cycle) report "$("$dms" ipc call outputs cycleProfile)" ;;
-      auto) "$dms" ipc call toast info "$("$dms" ipc call outputs toggleAuto)" >/dev/null ;;
-      *)
-        echo "usage: dank-display-profiles menu|set NAME|cycle|auto" >&2
-        exit 2
-        ;;
-    esac
-  '';
+  # entries run, which report DMS's answer as a toast (display-profiles.sh).
+  dankDisplayProfiles = import ./display-profiles.nix {
+    inherit pkgs dms;
+  };
 
   # Shared by top-level entries and the entries of a static submenu.
   commonOptions = {

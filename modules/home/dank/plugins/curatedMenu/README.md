@@ -24,7 +24,8 @@ modules/home/dank/curated-menu.nix: option dots.dank.curatedMenu.entries -> plug
 
 | File | What it is |
 |---|---|
-| `../../curated-menu.nix` | The entries (the option and its defaults), checks on them, and the helper scripts `dank-usb` and `dank-display-profiles` |
+| `../../curated-menu.nix` | The entries (the option and its defaults), checks on them, and the helper script `dank-usb` |
+| `../../display-profiles.sh` | `dank-display-profiles`: the Display profiles submenu and its actions (built by `display-profiles.nix`; behaviour checked by `checks/dank-display-profiles.nix`) |
 | `plugin.json` | Plugin manifest: a DMS *daemon* plugin, so it exists for the whole session and its IPC target is always there |
 | `CuratedMenu.qml` | The IPC handler, the menu window, key handling, submenus |
 | `../../../wm/niri/config.kdl` | The Mod+A bind |
@@ -101,7 +102,11 @@ runs every time the submenu opens:
 (`dms ipc call outputs listProfiles`) and prints:
 - with no profiles, a single entry that opens Display configuration, where profiles are created;
 - otherwise, **Next profile** (`n`, cycles), **Automatic selection: on/off** (`a`, toggles; DMS refuses manual switches
-  while it is on), then one entry per profile (`1`-`9`, the active one marked).
+  while it is on), then one entry per profile, the active one marked.
+
+The profile keys follow the names: a profile whose name starts with a number ("2 Screens") gets that digit, whatever
+order DMS keeps its profiles in (`monitors.json`). A profile without one ("TV HDMI", or a second one for the same
+number) takes the lowest digit nobody asked for; past nine there is no key. The entries are shown in key order.
 
 Choosing a profile runs `dank-display-profiles set NAME`, which reports DMS's answer as a toast. Use it as the template
 for new generators: one script with a `menu` subcommand that prints the entries, and other subcommands as the actions.
