@@ -246,6 +246,10 @@
         path = ./templates/python;
         description = "Python project with uv, pyproject.toml, ruff and direnv";
       };
+      genesis-forge = {
+        path = ./templates/genesis-forge;
+        description = "Genesis Forge (robot RL) environment with uv, ruff, copier, the CUDA/GL library path and direnv, for upstream's Copier template (unofficial)";
+      };
       java = {
         path = ./templates/java;
         description = "Java project with a plain JDK (javac), jdtls and direnv";
