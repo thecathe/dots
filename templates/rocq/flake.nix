@@ -114,15 +114,27 @@
           fi
 
           # Test for the binary rather than just _opam/, so a half-built
-          # switch is caught too.
-          if [ ! -x "$PWD/_opam/bin/rocq" ]; then
+          # switch is caught too. And ask opam whether it can use the switch
+          # (the very call .envrc makes): a complete _opam is no use when the
+          # root does not list it. opam records a local switch under the
+          # absolute path it was made at, and the switch's own files name that
+          # path too, so one made before the checkout was moved is not found
+          # at the new place, whatever _opam holds. (The test is `opam env`
+          # rather than a look in the root's config, so it does not depend on
+          # that file's format, nor on which spelling of the path, through a
+          # symlink, this shell has.)
+          if [ ! -x "$PWD/_opam/bin/rocq" ] || ! opam env --switch="$PWD" >/dev/null 2>&1; then
             if [ -d "$PWD/_opam" ]; then
-              # What is there is a half-built switch (an interrupted or failed
-              # bootstrap), and the bootstrap cannot run over it: opam refuses
-              # to create a switch in a directory that already exists. The
-              # directory has to go first, and removing it is enough: opam
+              # What is there is a switch the bootstrap cannot run over: opam
+              # refuses to create a switch in a directory that already exists.
+              # The directory has to go first, and removing it is enough: opam
               # forgets a local switch whose directory has gone.
-              echo "./_opam exists but is incomplete (an interrupted or failed bootstrap)."
+              if [ ! -x "$PWD/_opam/bin/rocq" ]; then
+                echo "./_opam exists but is incomplete (an interrupted or failed bootstrap)."
+              else
+                echo "./_opam is a complete switch, but opam does not know it at $PWD"
+                echo "(the checkout was moved, or ./.opam-root replaced, since it was made)."
+              fi
               echo "opam will not create a switch over it, so remove it and create it again:"
               bootstrap="rm -rf _opam && $bootstrap"
               prompt='Remove ./_opam and create it again now? this takes a while [y/N] '
