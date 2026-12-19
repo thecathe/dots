@@ -1,1 +1,95 @@
+# https://github.com/qu8n/mddog/blob/main/config.example.toml
 
+# Example mddog config. Copy it to ~/.config/mddog/config.toml, or to
+# $XDG_CONFIG_HOME/mddog/config.toml if XDG_CONFIG_HOME is set.
+# Every value here is the default, so you only need the keys you change.
+# An unknown key or theme token is ignored, and an unknown name for a choice or a built-in theme falls
+# back to the default, all named when mddog starts. A wrong type, a bad number, or a missing theme file stops
+# mddog with an error that names the key.
+
+# One theme, such as "github-dark", or one for light and one for dark, as below.
+# A theme is a built-in name (github-light, github-dark, obsidian-light, obsidian-dark)
+# or a path to a theme file (any value that ends in .css or contains /). "light:obsidian-light,dark:obsidian-dark" looks like Obsidian.
+# A theme file sets colors, fonts, sizes, weights and a layout (github or obsidian) as tokens. A relative path starts from the config folder,
+# and ~/ is your home. To write one, see docs/themes.md.
+theme = "light:github-light,dark:github-dark"
+
+# Copy the text you select with a mouse drag or a double-click, as soon as you let go.
+copy_on_select = false
+
+# Show each block's source line number left of the page. L shows or hides them until you quit.
+line_numbers = false
+
+# How to read a `> [!kind]` block. "github" shows only what github.com shows: GitHub's five kinds,
+# with no title. "obsidian" reads it as Obsidian does: any kind and its aliases, a title on the first line,
+# a fold marker (+ or -), and nested callouts.
+callouts = "github"
+
+# Who opens web and mail links. "command" runs open_command. "terminal" marks each link as an OSC 8
+# hyperlink, which the terminal opens with its own link click, on the machine it runs on, and a click
+# in mddog then copies the link. "auto" picks "terminal" over SSH (SSH_CONNECTION, SSH_CLIENT or
+# SSH_TTY set), unless open_command is your own or, on Linux, DISPLAY or WAYLAND_DISPLAY is set.
+open_links = "auto"
+
+# The click that opens a link in your terminal, which mddog names on the status row when open_links is
+# "terminal". Unset, mddog picks the default of the terminals it knows: Cmd-click in iTerm2 and Rex,
+# Shift-click in kitty and WezTerm, Shift-Cmd-click in Ghostty. Set it if you changed that binding,
+# or set "" to name no click.
+# link_click = "Cmd-click"
+
+# The command that opens web and mail links when open_links is "command", with the link added as its last argument,
+# or put where an argument says {url}. The default is ["open"] on macOS and ["xdg-open"] on Linux.
+# Change it when mddog runs on another machine than the one you sit at, so links open in front
+# of you. The link comes from the file, so never pass it to ssh as an argument, which runs it
+# through a shell. Send it as input instead:
+# open_command = ["sh", "-c", "printf '%s\\n' \"$0\" | ssh my-laptop 'read -r u && open \"$u\"'", "{url}"]
+
+# The page's widest width, in terminal cells. A wider window centers the page, with equal margins on each side.
+# 100 sits between GitHub's file view (1012 px, about 120 characters) and Obsidian's readable line length
+# (700 px, about 85 to 90 characters). Use 20 or more, or a large number such as 10000 for no cap.
+max_width = 100
+
+# The window title, which terminals show on the tab. {file} is the open file's name, and the file list shows "mddog".
+# On quit, mddog puts the old title back. Some terminals, like Rex, show their own tab name instead.
+# Set "" to leave the title alone, for tools that read the shell's title.
+window_title = "{file}"
+
+[file_list]
+# The file extensions the file list (mdd, mdd FOLDER, Ctrl-p) shows, that "Did you mean" picks from,
+# and that a relative link opens in mddog. This is the full list. Write each one without the dot.
+# mdd FILE opens any text file, whatever its extension.
+extensions = ["md", "markdown"]
+
+# The file list (Ctrl-p) shows the top of the selected file next to the list. Ctrl-t hides or shows it until you quit.
+[file_list.preview]
+# Which side of the list it goes on: "right", "left", "top" or "bottom".
+position = "right"
+# Cells, such as 80, or a percentage of the width (or height, when above or below), such as "50%".
+# The list always keeps at least 40 columns, or 10 rows, and a preview under 30 columns, or 8 rows, is hidden.
+size = "50%"
+# A window narrower than this many columns uses narrow_position and narrow_size instead.
+narrow_columns = 120
+# Where the preview goes in a narrow window: "right", "left", "top", "bottom", or "hidden".
+narrow_position = "bottom"
+# The preview's size in a narrow window. Leave it out to use size.
+# narrow_size = "50%"
+# false starts with the preview hidden, and Ctrl-t shows it.
+show_by_default = true
+
+# Change which keys run the viewer's commands. List a command with the keys you want for it.
+# The list replaces that command's own keys, and commands you leave out keep theirs.
+# A key you give one command is taken from any other command that had it, and a
+# two-character key also takes the single key it starts with: find = ["qq"] takes q from quit.
+# A key listed under two commands runs neither, and mddog names it when it starts.
+# An empty list turns a command off. Keys are written as ? shows them: b, B, Ctrl-b, PgUp, PgDn,
+# Space, Tab, Backspace, Home, End, Up, Down, Left, Right, or two characters such as gg.
+# Ctrl-c and Ctrl-z can't be moved, and Ctrl-c quits from the page and from help.
+# Enter, Esc, the digits, the mouse, and the file list keep their own keys, and so do the
+# find prompt (Ctrl-u clears it, Ctrl-w deletes a word), the link labels, and the theme list
+# (j, k, Up, and Down step, Space previews, Enter saves, Esc cancels).
+# Commands: line_down, line_up, half_down, half_up, screen_down, screen_up, top, bottom,
+# scroll_left, scroll_right, back, forward, find, next_match, prev_match, toggle_toc, next_section,
+# prev_section, toc_down, toc_up, file_picker, edit, copy_source, link_labels, toggle_wrap, toggle_gutter,
+# theme_picker, reload, help, quit.
+# [keys]
+# screen_up = ["PgUp", "Ctrl-b", "b"]
