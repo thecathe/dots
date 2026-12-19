@@ -74,6 +74,12 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    # mddog https://github.com/qu8n/mddog
+    mddog = {
+      url = "github:qu8n/mddog";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     ## onto nvim plugin
     #   onto-nvim = {
     #     # url = "path:/home/cathe/Documents/git/thecathe/ontocaml";
