@@ -252,7 +252,9 @@ in {
   # not take epi as an input, so there is no default package to fall back on). With
   # the window's package too, it is installed with a launcher entry per mode, and a
   # niri rule floats the window and docks it to the side asked for; without it,
-  # neither is there.
+  # neither is there. The web window (dots.epi.web) is the same kind of thing, with
+  # one key (Mod+E), an app-id of its own that its rule matches exactly (a test
+  # build's is left alone), and the input method the host names in its command.
   module-sets-epi = let
     stub = pkgs.writeShellScriptBin "epi" "exit 0";
     on = extra: home [dots.homeModules.default {dots.epi.enable = true;} extra];
@@ -290,6 +292,62 @@ in {
         window.keys.tree = null;
       };
     };
+    # The web window: a package of its own, set or not, over the same forest.
+    webStub = pkgs.writeShellScriptBin "epi-window-web" "exit 0";
+    webOn = mods:
+      home ([
+          dots.homeModules.default
+          {
+            dots.epi = {
+              enable = true;
+              package = stub;
+              forest = "/srv/notes";
+            };
+          }
+        ]
+        ++ mods);
+    web = webOn [{dots.epi.web.package = webStub;}];
+    webIm = webOn [
+      {
+        dots.epi.web.package = webStub;
+        dots.epi.web.gtkImModule = "ibus";
+      }
+    ];
+    webLeft = webOn [
+      {
+        dots.epi.web.package = webStub;
+        dots.epi.window.side = "left";
+        dots.epi.web.width = 0.5;
+      }
+    ];
+    webKeyed = webOn [
+      {
+        dots.epi.web.package = webStub;
+        dots.epi.web.key = "Mod+Shift+E";
+      }
+    ];
+    webNoKey = webOn [
+      {
+        dots.epi.web.package = webStub;
+        dots.epi.web.key = null;
+      }
+    ];
+    # no key bound without its package, and the other window's keys only with theirs
+    webKeyOnly = webOn [{dots.epi.web.key = "Mod+E";}];
+    bothWindows = webOn [
+      {
+        dots.epi.window.package = windowStub;
+        dots.epi.web.package = webStub;
+      }
+    ];
+    webSpawns = pre: ''{ spawn ${pre}"epi-window-web" "--app-id" "dev.thecathe.epi" "--forest" "/srv/notes"; }'';
+    # the regex of the web window's rule, as niri reads it
+    webRegex = c: let
+      m = builtins.match ".*match app-id=r#\"([^\"]*thecathe[^\"]*)\"#.*" (rule c);
+    in
+      if m == null
+      then null
+      else builtins.head m;
     spawns = mode: ''{ spawn "kitty" "--class" "epi" "-e" "epi-window" "${mode}" "--forest" "/srv/notes"; }'';
     # home-manager throws before it hands back a configuration that fails an
     # assertion, so the failing cases evaluate the module alone, over stand-ins for
@@ -351,6 +409,18 @@ in {
     assert written "epi" "Mod+N does not open scratch, or Mod+Shift+N tree, on the forest" (keysOf right != null && lib.hasInfix "Mod+N hotkey-overlay-title=\"epi: a note (scratch)\" ${spawns "scratch"}" (keysOf right) && lib.hasInfix "Mod+Shift+N hotkey-overlay-title=\"epi: a note (tree)\" ${spawns "tree"}" (keysOf right));
     assert written "epi" "with both keys null, niri still includes a binds file" (keysOf noKeys == null && hasRule noKeys);
     assert written "epi" "the keys are bound without the window's package" (keysOf full == null);
+    assert written "epi" "the web window's rule, entry, key or package is there without its package" (!(web.xdg.desktopEntries ? epi-scratch) && !(full.xdg.desktopEntries ? epi-web) && webRegex full == null && keysOf full == null && !(lib.elem webStub full.home.packages) && keysOf webKeyOnly == null);
+    assert written "epi" "the web window's package is not installed" (lib.elem webStub web.home.packages);
+    assert written "epi" "the web window has no launcher entry, or it does not start it with the app-id the rule matches, on the forest: ${web.xdg.desktopEntries.epi-web.exec or "none"}" (web.xdg.desktopEntries.epi-web.exec or null == "epi-window-web --app-id dev.thecathe.epi --forest /srv/notes");
+    assert written "epi" "the input method is not in the launcher entry's environment: ${webIm.xdg.desktopEntries.epi-web.exec or "none"}" (webIm.xdg.desktopEntries.epi-web.exec or null == "env GTK_IM_MODULE=ibus epi-window-web --app-id dev.thecathe.epi --forest /srv/notes");
+    assert written "epi" "Mod+E does not open the web window on the forest, or the input method is not in its command" (keysOf web != null && lib.hasInfix "Mod+E hotkey-overlay-title=\"epi: a note (window)\" ${webSpawns ""}" (keysOf web) && keysOf webIm != null && lib.hasInfix "Mod+E hotkey-overlay-title=\"epi: a note (window)\" ${webSpawns ''"env" "GTK_IM_MODULE=ibus" ''}" (keysOf webIm));
+    assert written "epi" "the web window's key is not the one asked for" (lib.hasInfix "Mod+Shift+E hotkey-overlay-title" (keysOf webKeyed) && !(lib.hasInfix "Mod+E " (keysOf webKeyed)));
+    assert written "epi" "with the web key null, niri still includes a binds file, or the window lost its rule or entry" (keysOf webNoKey == null && webRegex webNoKey != null && web.xdg.desktopEntries ? epi-web);
+    assert written "epi" "the web window's rule does not float it, or its width is not a third by default (and the width asked for otherwise)" (lib.hasInfix "open-floating true" (rule web) && lib.hasInfix "default-column-width { proportion 0.333300; }" (rule web) && lib.hasInfix "default-column-width { proportion 0.500000; }" (rule webLeft));
+    assert written "epi" "the web window is not docked to the side asked for (it shares window.side with the nvim window)" (lib.hasInfix "relative-to=\"top-right\"" (rule web) && lib.hasInfix "relative-to=\"top-left\"" (rule webLeft));
+    assert written "epi" "the web window's rule does not match its app-id exactly (anchored at both ends, the dot is a dot, and a test build's app-id is left alone): ${toString (webRegex web)}" (let r = webRegex web; in r != null && lib.hasPrefix "^" r && lib.hasSuffix "$" r && builtins.match r "dev.thecathe.epi" != null && builtins.match r "dev.thecathe.epi.test" == null && builtins.match r "devXthecatheXepi" == null && builtins.match r "xdev.thecathe.epi" == null);
+    assert written "epi" "the web window alone binds the nvim window's keys or floats its app-id" (!(lib.hasInfix "Mod+N" (keysOf web)) && !(hasRule web) && !(web.xdg.desktopEntries ? epi-scratch));
+    assert written "epi" "with both windows, a rule, an entry or a key of one is missing" (hasRule bothWindows && webRegex bothWindows != null && bothWindows.xdg.desktopEntries ? epi-scratch && bothWindows.xdg.desktopEntries ? epi-web && lib.hasInfix "Mod+N hotkey" (keysOf bothWindows) && lib.hasInfix "Mod+Shift+N hotkey" (keysOf bothWindows) && lib.hasInfix "Mod+E hotkey" (keysOf bothWindows));
       pkgs.writeText "module-sets-epi" "ok";
 
   # Profiles (modules/nixos/profiles): off by default, on when asked, and a host's
