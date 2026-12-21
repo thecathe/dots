@@ -19,6 +19,13 @@
 # the window's: the window composes (a compose key, an IME) only when
 # GTK_IM_MODULE is in its environment, and which module is right depends on the
 # machine's session (ibus on the author's desktop), so the host says it.
+#
+# The web window can be resident (dots.epi.web.resident): closing it, with Esc or
+# niri's close (Mod+Q), hides it, and the key shows it again in about 50 ms where
+# a start takes about 380. What ends it for real is the quit key (Mod+Ctrl+Q), the
+# services menu's "epi window" row (which also says whether it is running, and
+# starts it with no window shown), or a signal. A host that does not set the
+# option has the window as it was.
 {
   config,
   lib,
@@ -44,9 +51,22 @@
   # starts it without a shell) and from a launcher entry alike.
   webCommand =
     lib.optionals (cfg.web.gtkImModule != null) ["env" "GTK_IM_MODULE=${cfg.web.gtkImModule}"]
-    ++ ["epi-window-web" "--app-id" webAppId "--forest" cfg.forest];
-  webSpawn = lib.concatMapStringsSep " " (a: ''"${a}"'') webCommand;
+    ++ ["epi-window-web" "--app-id" webAppId "--forest" cfg.forest]
+    ++ lib.optional cfg.web.resident "--resident";
+  quoted = lib.concatMapStringsSep " " (a: ''"${a}"'');
+  webSpawn = quoted webCommand;
   webKey = cfg.web.package != null && cfg.web.key != null;
+  # --quit and --status are the launcher's own and find the window by its app-id: no forest, no input method.
+  webControl = verb: ["epi-window-web" "--app-id" webAppId verb];
+  webQuit = cfg.web.package != null && cfg.web.resident && cfg.web.quitKey != null;
+  # What the services menu runs, by the package's own path (the menu's PATH is not the desktop's). `up` is in
+  # a scope of its own, as the repos menu does for what it starts: a program the menu starts is a child of
+  # dms.service and dies with its restart. The launcher's --hidden returns once the one that stays is up.
+  webExe = "${cfg.web.package}/bin/epi-window-web";
+  webServiceUp =
+    ["systemd-run" "--user" "--scope" "--collect" "--quiet"]
+    ++ lib.optionals (cfg.web.gtkImModule != null) ["env" "GTK_IM_MODULE=${cfg.web.gtkImModule}"]
+    ++ [webExe "--app-id" webAppId "--forest" cfg.forest "--resident" "--hidden"];
 
   # The keys, in a binds file of their own that niri's config includes: binds in
   # an included file are merged into the main `binds` block, where a second block
@@ -60,13 +80,17 @@
   webBind = lib.optionalString webKey ''
     ${"    "}${cfg.web.key} hotkey-overlay-title="epi: a note (window)" { spawn ${webSpawn}; }
   '';
+  # The key that ends a resident window for real (Esc and Mod+Q only hide it).
+  webQuitBind = lib.optionalString webQuit ''
+    ${"    "}${cfg.web.quitKey} hotkey-overlay-title="epi: end the window (resident)" { spawn ${quoted (webControl "--quit")}; }
+  '';
   # The nvim window's keys are bound only when its package is there, as before.
   nvimKeys = cfg.window.package != null && (cfg.window.keys.scratch != null || cfg.window.keys.tree != null);
-  anyKey = nvimKeys || webKey;
+  anyKey = nvimKeys || webKey || webQuit;
   bindsFile = builtins.toFile "epi-binds.kdl" ''
     // The epi note windows (modules/home/epi).
     binds {
-    ${lib.optionalString nvimKeys (bind "scratch" cfg.window.keys.scratch + bind "tree" cfg.window.keys.tree)}${webBind}}
+    ${lib.optionalString nvimKeys (bind "scratch" cfg.window.keys.scratch + bind "tree" cfg.window.keys.tree)}${webBind}${webQuitBind}}
   '';
   entry = mode: what: {
     name = "epi note (${mode})";
@@ -154,6 +178,28 @@ in {
       description = "The niri key that opens the web window; null for none. Needs `dots.epi.web.package`.";
     };
 
+    web.resident = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Keep the web window resident. Closing it (Esc, or niri's close, Mod+Q)
+        hides it instead of ending it, and `dots.epi.web.key` shows it again at
+        once: about 50 ms against about 380 for a start (measured on niri,
+        2026-12-21). The price is about 300 MB held for as long as it runs, so a
+        laptop may prefer to leave it off. Esc and Mod+Q can no longer end it:
+        `dots.epi.web.quitKey` does, and so does the services menu's "epi window"
+        row (`dots.services.epi-window`), which says whether it is running and
+        starts it with no window shown. A new build replaces the running one at
+        the next key press, so a rebuild never leaves the old window answering.
+      '';
+    };
+
+    web.quitKey = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = "Mod+Ctrl+Q";
+      description = "The niri key that ends a resident web window for real; null for none. Bound only with `dots.epi.web.resident`.";
+    };
+
     web.width = lib.mkOption {
       type = lib.types.float;
       default = 0.3333;
@@ -192,6 +238,21 @@ in {
     home.packages = lib.optional (cfg.package != null) cfg.package ++ lib.optional (cfg.window.package != null) cfg.window.package ++ lib.optional (cfg.web.package != null) cfg.web.package;
     home.sessionVariables = lib.optionalAttrs (cfg.forest != null) {EPI_FOREST = cfg.forest;};
     systemd.user.sessionVariables = lib.optionalAttrs (cfg.forest != null) {EPI_FOREST = cfg.forest;};
+
+    # The services menu's row: whether the resident window is running, and a click to start it (hidden, so
+    # that nothing opens) or to end it. Its `down` is the quit key's command.
+    dots.services = lib.mkIf (cfg.web.package != null && cfg.web.resident) {
+      epi-window = {
+        label = "epi window";
+        icon = "edit_note";
+        up = webServiceUp;
+        down = [webExe "--app-id" webAppId "--quit"];
+        status = [webExe "--app-id" webAppId "--status"];
+        # `down` waits for the page's moment and the server's end (the launcher gives it eight seconds), `up` for
+        # the launcher that stays to come up (fifteen)
+        switchTimeout = 20;
+      };
+    };
 
     xdg.desktopEntries =
       lib.optionalAttrs (cfg.window.package != null) {
