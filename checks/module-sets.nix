@@ -340,6 +340,22 @@ in {
         dots.epi.web.package = webStub;
       }
     ];
+    # The resident web window: the flag on the command, a key that ends it for real, and a row in the services menu
+    residentOn = extra:
+      webOn [
+        {
+          dots.epi.web.package = webStub;
+          dots.epi.web.resident = true;
+        }
+        extra
+      ];
+    webResident = residentOn {};
+    webResidentIm = residentOn {dots.epi.web.gtkImModule = "ibus";};
+    webResidentNoQuit = residentOn {dots.epi.web.quitKey = null;};
+    webResidentKeyed = residentOn {dots.epi.web.quitKey = "Mod+Shift+Q";};
+    webResidentNoOpenKey = residentOn {dots.epi.web.key = null;};
+    svc = c: c.dots.services.epi-window or null;
+    webExe = "${webStub}/bin/epi-window-web";
     webSpawns = pre: ''{ spawn ${pre}"epi-window-web" "--app-id" "dev.thecathe.epi" "--forest" "/srv/notes"; }'';
     # the regex of the web window's rule, as niri reads it
     webRegex = c: let
@@ -377,6 +393,10 @@ in {
         wayland.windowManager.niri.extraConfig = lib.mkOption {
           type = lines;
           default = "";
+        };
+        dots.services = lib.mkOption {
+          type = attrsOf unspecified;
+          default = {};
         };
       };
     };
@@ -421,6 +441,16 @@ in {
     assert written "epi" "the web window's rule does not match its app-id exactly (anchored at both ends, the dot is a dot, and a test build's app-id is left alone): ${toString (webRegex web)}" (let r = webRegex web; in r != null && lib.hasPrefix "^" r && lib.hasSuffix "$" r && builtins.match r "dev.thecathe.epi" != null && builtins.match r "dev.thecathe.epi.test" == null && builtins.match r "devXthecatheXepi" == null && builtins.match r "xdev.thecathe.epi" == null);
     assert written "epi" "the web window alone binds the nvim window's keys or floats its app-id" (!(lib.hasInfix "Mod+N" (keysOf web)) && !(hasRule web) && !(web.xdg.desktopEntries ? epi-scratch));
     assert written "epi" "with both windows, a rule, an entry or a key of one is missing" (hasRule bothWindows && webRegex bothWindows != null && bothWindows.xdg.desktopEntries ? epi-scratch && bothWindows.xdg.desktopEntries ? epi-web && lib.hasInfix "Mod+N hotkey" (keysOf bothWindows) && lib.hasInfix "Mod+Shift+N hotkey" (keysOf bothWindows) && lib.hasInfix "Mod+E hotkey" (keysOf bothWindows));
+    assert written "epi" "a resident window is there without being asked for: --resident, a quit key or a services row by default" (!(lib.hasInfix "--resident" (keysOf web)) && !(lib.hasInfix "--resident" web.xdg.desktopEntries.epi-web.exec) && !(lib.hasInfix "--quit" (keysOf web)) && svc web == null && !(lib.hasInfix "--quit" (keysOf webKeyed)));
+    assert written "epi" "a resident window is not started with --resident, by its key or by its launcher entry: ${webResident.xdg.desktopEntries.epi-web.exec}" (lib.hasInfix ''Mod+E hotkey-overlay-title="epi: a note (window)" { spawn "epi-window-web" "--app-id" "dev.thecathe.epi" "--forest" "/srv/notes" "--resident"; }'' (keysOf webResident) && webResident.xdg.desktopEntries.epi-web.exec == "epi-window-web --app-id dev.thecathe.epi --forest /srv/notes --resident");
+    assert written "epi" "the input method is not kept in front of a resident window's command" (lib.hasInfix ''{ spawn "env" "GTK_IM_MODULE=ibus" "epi-window-web" "--app-id" "dev.thecathe.epi" "--forest" "/srv/notes" "--resident"; }'' (keysOf webResidentIm));
+    assert written "epi" "Mod+Ctrl+Q does not end the resident window (--quit, by its app-id, with no forest): ${keysOf webResident}" (lib.hasInfix ''Mod+Ctrl+Q hotkey-overlay-title="epi: end the window (resident)" { spawn "epi-window-web" "--app-id" "dev.thecathe.epi" "--quit"; }'' (keysOf webResident));
+    assert written "epi" "the quit key is bound with it null, or is not the one asked for" (!(lib.hasInfix "--quit" (keysOf webResidentNoQuit)) && lib.hasInfix "Mod+Shift+Q hotkey-overlay-title" (keysOf webResidentKeyed) && !(lib.hasInfix "Mod+Ctrl+Q" (keysOf webResidentKeyed)));
+    assert written "epi" "with the open key null, a resident window has no quit key, or niri has no binds file, or the open key is still there" (keysOf webResidentNoOpenKey != null && lib.hasInfix "--quit" (keysOf webResidentNoOpenKey) && !(lib.hasInfix "Mod+E " (keysOf webResidentNoOpenKey)));
+    assert written "epi" "the services menu's row is not there for a resident window, or it says the wrong thing: ${builtins.toJSON (svc webResident)}" (svc webResident != null && (svc webResident).label == "epi window" && (svc webResident).status == [webExe "--app-id" "dev.thecathe.epi" "--status"] && (svc webResident).down == [webExe "--app-id" "dev.thecathe.epi" "--quit"]);
+    assert written "epi" "the row's up does not start a hidden resident window, on the forest, in a scope of its own, by the package's path: ${builtins.toJSON (svc webResident).up}" ((svc webResident).up == ["systemd-run" "--user" "--scope" "--collect" "--quiet" webExe "--app-id" "dev.thecathe.epi" "--forest" "/srv/notes" "--resident" "--hidden"]);
+    assert written "epi" "the row's up lacks the input method the host named, or has one it did not" ((svc webResidentIm).up == ["systemd-run" "--user" "--scope" "--collect" "--quiet" "env" "GTK_IM_MODULE=ibus" webExe "--app-id" "dev.thecathe.epi" "--forest" "/srv/notes" "--resident" "--hidden"] && !(lib.elem "env" (svc webResident).up));
+    assert written "epi" "the row's switch timeout is shorter than the launcher's waits (eight seconds to end, fifteen to start)" ((svc webResident).switchTimeout >= 15);
       pkgs.writeText "module-sets-epi" "ok";
 
   # Profiles (modules/nixos/profiles): off by default, on when asked, and a host's
