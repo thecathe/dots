@@ -117,7 +117,7 @@
     media = c: hasPackage "strawberry" c.environment.systemPackages;
     tailscale = c: c.services.tailscale.enable;
   };
-  nixosOptIn = ["docker" "gpuScreenRecorder" "immich" "samba" "torrent" "waydroid"];
+  nixosOptIn = ["docker" "gpuScreenRecorder" "immich" "meelo" "samba" "torrent" "waydroid"];
 
   # The names of the `dots.<x>.enable` options a configuration declares.
   switchNames = options: lib.attrNames (lib.filterAttrs (_: v: builtins.isAttrs v && (v.enable._type or "") == "option") options.dots);

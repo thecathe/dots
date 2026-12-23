@@ -210,6 +210,7 @@
       // import ./checks/repos.nix {inherit inputs;}
       // import ./checks/group.nix {inherit inputs;}
       // import ./checks/services.nix {inherit inputs;}
+      // import ./checks/meelo.nix {inherit inputs;}
       // import ./checks/starship-layers.nix {inherit inputs;}
       // import ./checks/niri-dms-outputs.nix {inherit inputs;}
       // import ./checks/dank-display-profiles.nix {inherit inputs;}
