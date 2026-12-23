@@ -545,6 +545,24 @@
     "consumer-repos: the export declares options besides dots.repos (${toString (lib.attrNames on.dots)})";
       check "consumer-repos-evaluates" [dots.homeModules.repos {dots.repos.enable = true;}];
 
+  # The appvol module through its export, `homeModules.appvol`, as a second
+  # user's flake imports it: the command alone. Enabled it installs `appvol`,
+  # built for the consumer's own nixpkgs; disabled (it is opt-in) it adds
+  # nothing. The export declares no option but its own.
+  appvolConsumer = let
+    lib = inputs.nixpkgs.lib;
+    on = (consumerConfig [dots.homeModules.appvol {dots.appvol.enable = true;}]).config;
+    off = (consumerConfig [dots.homeModules.appvol]).config;
+    has = c: lib.any (p: lib.getName p == "appvol") c.home.packages;
+  in
+    assert lib.assertMsg (has on && !(has off))
+    "consumer-appvol: `appvol` is installed when, and only when, dots.appvol.enable is set";
+    assert lib.assertMsg (on.dots.appvol.package.drvPath == (import "${dots}/modules/home/appvol/package.nix" {inherit pkgs;}).drvPath)
+    "consumer-appvol: the package is not package.nix built for the consumer's nixpkgs";
+    assert lib.assertMsg (lib.attrNames on.dots == ["appvol"])
+    "consumer-appvol: the export declares options besides dots.appvol (${toString (lib.attrNames on.dots)})";
+      check "consumer-appvol-evaluates" [dots.homeModules.appvol {dots.appvol.enable = true;}];
+
   # The services module imported by path on its own (it declares dots.services
   # itself): what the `services` command is given from the entries. Ids default to
   # the attribute name and an action's to a slug of its label, a host can rename an
@@ -713,6 +731,8 @@ in {
   consumer-flameshot = flameshotConsumer;
   # The repos module through its export, as a second user's flake imports it.
   consumer-repos = reposConsumer;
+  # The appvol module through its export, likewise.
+  consumer-appvol = appvolConsumer;
   # The services module alone, by path.
   consumer-services = servicesConsumer;
   # The area modules with dots.vscode, as a second user's flake uses them.
