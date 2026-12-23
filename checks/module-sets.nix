@@ -97,7 +97,7 @@
   homeOffByDefault = {
     obsidian = c: c.programs.obsidian.enable;
   };
-  homeOptIn = ["vscode" "dictation" "globalprotect" "repos" "group" "rebuild" "servicesCli" "epi"];
+  homeOptIn = ["vscode" "dictation" "globalprotect" "repos" "group" "rebuild" "servicesCli" "epi" "appvol"];
 
   nixosAreas = {
     direnv = c: c.programs.direnv.enable;

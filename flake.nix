@@ -154,6 +154,8 @@
       # The bar menu over it is DankMaterialShell's (modules/home/dank), so it is
       # in `default` only and a consumer of this set gets the CLI alone.
       repos = {imports = [./modules/home/repos];};
+      # The `appvol` command alone, likewise without dotsArgs; it needs only PipeWire.
+      appvol = {imports = [./modules/home/appvol];};
     };
     nixosModules.default = {
       key = "dots-nixos";
@@ -221,6 +223,7 @@
       // import ./checks/check-each.nix {inherit inputs;}
       // import ./checks/options-reference.nix {inherit inputs optionsDoc;}
       // import ./checks/dictation-ctl.nix {inherit inputs;}
+      // import ./checks/appvol.nix {inherit inputs;}
       // {
         formatting = inputs.nixpkgs.legacyPackages.x86_64-linux.runCommand "formatting" {} ''
           ${alejandra}/bin/alejandra --check --quiet ${inputs.self} && touch $out

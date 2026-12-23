@@ -32,6 +32,7 @@
     ./repos # the `repos` CLI; with DMS, the repositories bar menu (dank/repos-menu.nix)
     ./group # the `group` CLI over repositories that hold other repositories as submodules
     ./services # the `services` CLI over dots.services (the services bar menu is dank/services-menu.nix)
+    ./appvol # the `appvol` command: the volume of each application's sound, set by name
     ./epi # the `epi` CLI, quick notes into a forester forest; the host supplies the package
     ./rebuild # the `rebuild` and `rebuild-pinned` aliases, for a machine built from a hosts flake
     ./profiles # dots.profile.<name>.enable: named bundles, off by default
@@ -43,7 +44,7 @@
   # area out (a laptop without the desktop shell, say). Most are on by default. Off by
   # default are the areas that are personal or reach beyond the machine (obsidian)
   # and those that were always opt-in (vscode, dictation, globalprotect,
-  # repos, group, rebuild, epi), each with its own `enable`, and
+  # repos, group, rebuild, epi, appvol), each with its own `enable`, and
   # this set turns vscode on. flameshot is on by default. The `services` command is on
   # wherever there is a dots.services entry (dots.servicesCli.enable).
   options.dots.packages.enable = lib.mkEnableOption "dots' general-purpose package list (the tools in home.packages below)" // {default = true;};
