@@ -95,11 +95,11 @@
   # (kind, position in its colour list, colour): the states one segment can be in. The
   # position, not the colour, names a config, so two kinds may share a colour.
   entries = lib.concatLists (lib.mapAttrsToList (kind: k:
-    lib.imap1 (j: colour: {
-      inherit kind j colour;
-      inherit (k) symbol text;
-    }) (colours k))
-  kinds);
+      lib.imap1 (j: colour: {
+        inherit kind j colour;
+        inherit (k) symbol text;
+      }) (colours k))
+    kinds);
   segName = e: "${e.kind}.${toString e.j}";
 
   # One config per shown state: a single segment, or (with maxShown 2) two, whose colours
@@ -111,13 +111,13 @@
     })
     entries
     ++ lib.optionals (cfg.maxShown >= 2) (lib.concatMap (a:
-      lib.concatMap (b:
-        lib.optional (a.colour != b.colour) {
-          name = "${segName a}+${segName b}";
-          segs = [a b];
-        })
-      entries)
-    entries);
+        lib.concatMap (b:
+          lib.optional (a.colour != b.colour) {
+            name = "${segName a}+${segName b}";
+            segs = [a b];
+          })
+        entries)
+      entries);
 
   # In an ssh session each of those has the ssh segment before it, and there is one with
   # nothing after it. (The ssh colour is kept apart from every layer's, so the colour rule
