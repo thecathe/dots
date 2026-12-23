@@ -128,21 +128,23 @@
   failing = areas: configOf: lib.filter (a: !(areas.${a} (configOf a))) (lib.attrNames areas);
   failingOff = areas: configOf: lib.filter (a: areas.${a} (configOf a)) (lib.attrNames areas);
 in {
-  module-sets-home = assert written "home" "DankMaterialShell is not enabled by dots.homeModules.default" alone.programs.dank-material-shell.enable;
-  assert written "home" "the DMS plugins dots installs are not there" (alone.programs.dank-material-shell.plugins ? dotsServices);
-  # The set is keyed, so importing it again must change nothing at all.
-  assert written "home" "importing the set twice changes the configuration" (homeDrv [dots.homeModules.default dots.homeModules.default] == homeDrv [dots.homeModules.default]);
-  assert written "home" "importing the set together with the area modules fails or loses the VS Code option" (withAreas.dots.vscode.enable);
-    pkgs.writeText "module-sets-home-evaluates" (builtins.unsafeDiscardStringContext (
-      homeDrv [dots.homeModules.default]
-      + homeDrv [dots.homeModules.default dots.homeModules.shell dots.homeModules.vscode]
-    ));
+  module-sets-home =
+    assert written "home" "DankMaterialShell is not enabled by dots.homeModules.default" alone.programs.dank-material-shell.enable;
+    assert written "home" "the DMS plugins dots installs are not there" (alone.programs.dank-material-shell.plugins ? dotsServices);
+    # The set is keyed, so importing it again must change nothing at all.
+    assert written "home" "importing the set twice changes the configuration" (homeDrv [dots.homeModules.default dots.homeModules.default] == homeDrv [dots.homeModules.default]);
+    assert written "home" "importing the set together with the area modules fails or loses the VS Code option" (withAreas.dots.vscode.enable);
+      pkgs.writeText "module-sets-home-evaluates" (builtins.unsafeDiscardStringContext (
+        homeDrv [dots.homeModules.default]
+        + homeDrv [dots.homeModules.default dots.homeModules.shell dots.homeModules.vscode]
+      ));
 
-  module-sets-nixos = assert written "nixos" "stylix is not enabled by dots.nixosModules.default" nixosAlone.config.stylix.enable;
-  assert written "nixos" "importing the set twice changes the system" (nixosTwice.config.system.build.toplevel.drvPath == nixosAlone.config.system.build.toplevel.drvPath);
-    pkgs.writeText "module-sets-nixos-evaluates" (builtins.unsafeDiscardStringContext (
-      nixosAlone.config.system.build.toplevel.drvPath
-    ));
+  module-sets-nixos =
+    assert written "nixos" "stylix is not enabled by dots.nixosModules.default" nixosAlone.config.stylix.enable;
+    assert written "nixos" "importing the set twice changes the system" (nixosTwice.config.system.build.toplevel.drvPath == nixosAlone.config.system.build.toplevel.drvPath);
+      pkgs.writeText "module-sets-nixos-evaluates" (builtins.unsafeDiscardStringContext (
+        nixosAlone.config.system.build.toplevel.drvPath
+      ));
 
   # dots.checkout is the one place that says where the working copy is: moving it
   # must move every module that reads or writes a file in it, and none may keep the
