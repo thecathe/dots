@@ -4,15 +4,14 @@
 # the dendritic layout, so a host or a second user's flake changes nothing.
 #
 # `default` is everything, the others are single areas for a flake that wants only
-# those (e.g. a second user's own config). Each carries dots' own inputs as the
-# `dotsInputs` module argument, so it doesn't depend on what the importing flake
-# calls its inputs (keyed, so importing several of them is fine).
+# those (e.g. a second user's own config). A module that needs one of dots' inputs
+# gets it from the feature file that defines it (the flake's `inputs`), never from
+# the importing flake, so it does not matter what that flake calls its inputs.
 #
 # `default` and `nixosModules.default` import the upstream modules whose options
 # dots sets, so they work in a plain home-manager or NixOS configuration and the
 # constructors add nothing of the kind. They are keyed, so a host that imports one
-# twice gets it once. They cannot take these from `dotsInputs`: that is a module
-# argument, which `imports` may not depend on.
+# twice gets it once.
 #
 # One exception: stylix's home-manager module. On NixOS, stylix's own NixOS module
 # imports it into every home-manager user (and copies the system's theme into it),
@@ -27,14 +26,6 @@
   home = config.flake.modules.homeManager;
   nixos = config.flake.modules.nixos;
   hostLib = import ../../lib/hosts.nix {inherit inputs;};
-
-  # dots' own inputs, as the `dotsInputs` module argument of both module sets, so a
-  # module does not depend on what the importing flake calls its inputs (keyed, so
-  # importing several sets is fine).
-  dotsArgs = {
-    key = "dots-args";
-    _module.args.dotsInputs = inputs;
-  };
 
   # The areas of each `default` set, in order: list options (home.packages,
   # environment.systemPackages, ...) merge in the order of the modules, so the order
@@ -111,7 +102,6 @@ in {
       key = "dots-home";
       imports =
         [
-          dotsArgs
           inputs.dms.homeModules.dank-material-shell
           inputs.dms-plugin-registry.homeModules.default
           inputs.danksearch.homeModules.default
@@ -119,18 +109,16 @@ in {
         ]
         ++ map (area: home.${area}) homeAreas;
     };
-    vscode = {imports = [dotsArgs home.vscode];};
-    shell = {imports = [dotsArgs home.shell];};
-    nvim = {imports = [dotsArgs home.nvim];};
+    vscode = {imports = [home.vscode];};
+    shell = {imports = [home.shell];};
+    nvim = {imports = [home.nvim];};
     # apps
-    flameshot = {imports = [dotsArgs home.flameshot];};
-    # Needs nothing from dots' inputs, hence no dotsArgs.
+    flameshot = {imports = [home.flameshot];};
     globalprotect = {imports = [home.globalprotect];};
-    # The `repos` CLI and its `dots.repos` options, likewise without dotsArgs.
-    # The bar menu over it is DankMaterialShell's (features/dank/_home), so it is
+    # The `repos` CLI and its `dots.repos` options. The bar menu over it is DankMaterialShell's (features/dank/_home), so it is
     # in `default` only and a consumer of this set gets the CLI alone.
     repos = {imports = [home.repos];};
-    # The `appvol` command alone, likewise without dotsArgs; it needs only PipeWire.
+    # The `appvol` command alone; it needs only PipeWire.
     appvol = {imports = [home.appvol];};
   };
 
@@ -138,7 +126,6 @@ in {
     key = "dots-nixos";
     imports =
       [
-        dotsArgs
         inputs.stylix.nixosModules.stylix
         inputs.dms.nixosModules.dank-material-shell
         inputs.dms-plugin-registry.nixosModules.default
