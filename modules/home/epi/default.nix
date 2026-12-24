@@ -217,16 +217,15 @@ in {
       };
     };
 
-    xdg.desktopEntries =
-      lib.optionalAttrs (cfg.web.package != null) {
-        epi-web = {
-          name = "epi note (window)";
-          comment = "Type notes in a window: Enter keeps one and opens the next, Esc closes";
-          exec = lib.concatStringsSep " " webCommand;
-          terminal = false;
-          categories = ["Utility"];
-        };
+    xdg.desktopEntries = lib.optionalAttrs (cfg.web.package != null) {
+      epi-web = {
+        name = "epi note (window)";
+        comment = "Type notes in a window: Enter keeps one and opens the next, Esc closes";
+        exec = lib.concatStringsSep " " webCommand;
+        terminal = false;
+        categories = ["Utility"];
       };
+    };
 
     # Floating, focused, a third of the width and nearly the full height, docked
     # to one side with the layout's margin. The rule matches the app-id
