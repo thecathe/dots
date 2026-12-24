@@ -54,6 +54,14 @@ font list, `dots.theme` (`features/theme`); under NixOS home-manager follows the
 `dots.checkout` (default `~/dots`) says where the mutable working copy lives, which the modules that write
 into it (DMS settings, Claude settings, wallpaper favourites) read.
 
+A host can instead choose its features by importing them, which is where dots is going (the switches will be removed
+once every consumer has moved): `dots.features.home.<name>` and `dots.features.nixos.<name>`
+(`features/flake/feature-imports.nix`). Importing one gives the feature, the features it needs and its switch turned
+on. `base`, `desktop` and `dev` are bundles of the features the author's machines share; the rest (`dictation`,
+`flameshot`, `gaming`, `samba`, ...) are imported by name. Use these or the `default` set in one configuration, not
+both: each imports DankMaterialShell's modules, whose options would then be declared twice. The `feature-imports-*`
+checks import every feature alone.
+
 Every area of a set has a `dots.<area>.enable` switch, so a machine leaves out what it does not want
 without `mkForce`: for example `dots.dank.enable = false;` on a laptop without the DMS shell. Most areas are on
 by default. Those that are personal to the author's setup, or reach beyond the machine, are off by default and a

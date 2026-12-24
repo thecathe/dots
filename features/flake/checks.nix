@@ -15,6 +15,7 @@ in {
     checks =
       import ../../checks/consumer.nix {inherit inputs;}
       // import ../../checks/module-sets.nix {inherit inputs;}
+      // import ../../checks/feature-imports.nix {inherit inputs;}
       // import ../../checks/templates.nix {inherit inputs;}
       // import ../../checks/repos.nix {inherit inputs;}
       // import ../../checks/group.nix {inherit inputs;}
