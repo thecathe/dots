@@ -13,11 +13,6 @@
 # constructors add nothing of the kind. They are keyed, so a host that imports one
 # twice gets it once.
 #
-# One exception: stylix's home-manager module. On NixOS, stylix's own NixOS module
-# imports it into every home-manager user (and copies the system's theme into it),
-# so importing it here as well would declare its options twice. `mkHome` adds it
-# for a standalone configuration, and features/stylix/_home.nix skips the theme, with a
-# warning, where it is absent.
 {
   config,
   inputs,
@@ -44,7 +39,6 @@
     "terminfo"
     "git"
     "nvim"
-    "stylix"
     "shell"
     "firefox"
     "vscode"
@@ -83,7 +77,6 @@
     "vscode"
     "network-sharing"
     "tailscale"
-    "stylix"
     "niri"
     "login-sessions"
     "profiles"
@@ -126,7 +119,6 @@ in {
     key = "dots-nixos";
     imports =
       [
-        inputs.stylix.nixosModules.stylix
         inputs.dms.nixosModules.dank-material-shell
         inputs.dms-plugin-registry.nixosModules.default
         # nix-gaming's Wine and SteamOS-sysctl modules, which the gaming profile uses
