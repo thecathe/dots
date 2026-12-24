@@ -70,13 +70,12 @@
 #   - It refuses more than one output (above). `singleOutputOnly` puts a wrapper
 #     on Print that runs Flameshot only while exactly one output is on, and niri's
 #     own selector otherwise, instead of a capture that fails after 30 seconds.
-#   - With one output on, the picture is that output alone, but Flameshot
+#   - With one output on, the picture is that output alone, but Flameshot 14
 #     expects it to start at the layout's (0, 0) (`cropToMonitor`, above), and
 #     niri keeps an output where it was put: a laptop panel at x=1920 gives a
 #     cut and stretched strip. `boundingBoxCrop` builds Flameshot with a patch that
 #     takes the picture to start at the leftmost output instead, on Wayland.
-#     With it, the grim wrapper below must not pad the picture out to the origin
-#     any more (that was this same fix from the other side), so it does not.
+#     Flameshot 15 does this itself, so there the patch changes nothing.
 #
 # Known rough edges (worked out from Flameshot's source and niri's documented
 # behaviour, not yet seen on a real desktop; see the devlog entry
@@ -139,37 +138,16 @@
   # xdg-desktop-portal-wlr takes its `grim` as a build input, so the faster one is
   # swapped in there; it is a wrapper around the same grim.
   #
-  # It also pads the picture out to the origin of niri's layout. grim captures the
-  # bounding box of the outputs that are on, but Flameshot assumes the picture
-  # starts at the layout's (0, 0) (its crop clamps the minimum at 0, see
-  # `cropToMonitor` in src/utils/screengrabber.cpp). They differ when the only
-  # outputs on do not reach the origin: with the Dell at x=0 switched off, the
-  # AOC is left alone at x=1080, grim's picture is 1920 wide, Flameshot expects
-  # 3000, scales by 1920/3000, cuts a 1229 px strip from x=691 and stretches it
-  # back to 1920. grim's `-g` takes a region of the layout, and the part that no
-  # output covers comes out transparent, so asking for 0,0 to the far corner
-  # gives the picture Flameshot expects. niri not answering leaves grim as it was.
+  # It used to pad the picture out to the origin of niri's layout as well, because
+  # Flameshot 14 took the picture to start at (0, 0). Flameshot 15 measures from the
+  # leftmost output that is on, as grim does, so the padding became the fault: with the
+  # AOC alone at x=1080 the 3000 px wide padded picture was squeezed into its 1920
+  # (2026-12-24). grim's own picture is now what Flameshot expects.
   fastGrim = pkgs.writeShellApplication {
     name = "grim";
-    runtimeInputs = [niriPackage pkgs.jq];
-    text =
-      if cfg.boundingBoxCrop
-      then ''
-        exec ${pkgs.grim}/bin/grim -l ${toString cfg.portalPngLevel} "$@"
-      ''
-      else ''
-        region=$(niri msg --json outputs | jq -r '
-          [.[] | .logical | select(. != null)] | select(length > 0)
-          | ([.[].x] | min | if . > 0 then 0 else . end) as $x0
-          | ([.[].y] | min | if . > 0 then 0 else . end) as $y0
-          | ([.[] | .x + .width] | max) as $x1
-          | ([.[] | .y + .height] | max) as $y1
-          | "\($x0),\($y0) \($x1 - $x0)x\($y1 - $y0)"' || true)
-        if [ -n "$region" ]; then
-          exec ${pkgs.grim}/bin/grim -l ${toString cfg.portalPngLevel} -g "$region" "$@"
-        fi
-        exec ${pkgs.grim}/bin/grim -l ${toString cfg.portalPngLevel} "$@"
-      '';
+    text = ''
+      exec ${pkgs.grim}/bin/grim -l ${toString cfg.portalPngLevel} "$@"
+    '';
   };
   wlrPortal = pkgs.xdg-desktop-portal-wlr.override {grim = fastGrim;};
 
@@ -291,10 +269,8 @@ in {
         only output that is on away from the origin (a laptop panel at x=1920
         whose external monitor is unplugged): without it the capture is a cut,
         stretched strip. The patched package is not in any binary cache, so the
-        host compiles it. With `wlrScreenshotPortal` the grim wrapper then stops
-        padding the picture out to the origin, as this patch is the same fix.
-        Leave it off on a host that already works without it (`nixos`): turning
-        it on rebuilds the package.
+        host compiles it. Only Flameshot 14 needs it: 15 measures from the
+        leftmost output itself, and turning this on then only rebuilds the package.
       '';
     };
 
