@@ -425,7 +425,7 @@ in {
     assert written "epi" "the row's switch timeout is shorter than the launcher's waits (eight seconds to end, fifteen to start)" ((svc webResident).switchTimeout >= 15);
       pkgs.writeText "module-sets-epi" "ok";
 
-  # Profiles (modules/nixos/profiles): off by default, on when asked, and a host's
+  # Profiles (features/profiles/_nixos): off by default, on when asked, and a host's
   # own plain assignment beats every value a profile sets, including the two it
   # sets above mkDefault (the sysctl and NIX_PATH, which nixpkgs defaults itself).
   module-sets-profiles = let
@@ -459,7 +459,7 @@ in {
     assert written "profiles" "a host's own package replaces base's list instead of adding to it" (hasPackage "hello" overridden.environment.systemPackages && hasPackage "xplr" overridden.environment.systemPackages);
       pkgs.writeText "module-sets-profiles" (builtins.unsafeDiscardStringContext based.system.build.toplevel.drvPath);
 
-  # The gnome profile on NixOS, and the home profiles (modules/home/profiles): off in a
+  # The gnome profile on NixOS, and the home profiles (features/profiles/_home): off in a
   # plain import, on when asked, and a host's own values beating theirs.
   module-sets-profiles-gnome-home = let
     gnomed = (nixos [dots.nixosModules.default {dots.profile.gnome.enable = true;}]).config;

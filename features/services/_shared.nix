@@ -4,7 +4,7 @@
 #   - optionally a `<command> up|down|status` CLI (dots.services.<name>.command),
 #   - on the home-manager side, the `services` CLI over every entry, with its
 #     actions and `detail` (features/services/_home),
-#   - the list the DMS services menu shows (modules/home/dank/services-menu.nix),
+#   - the list the DMS services menu shows (features/dank/_home/services-menu.nix),
 #     where an entry's optional `actions` (e.g. "attach to its console") are
 #     listed behind a "..." button on its row, its optional `detail` (what
 #     it is doing right now) replaces "up" on the row, and its `switchTimeout`

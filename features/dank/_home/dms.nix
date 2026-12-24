@@ -576,7 +576,7 @@ in {
         # Daily Bing wallpaper daemon. deleteOld = false + Gnome-compat naming
         # turns its own image dir into a free "recents" pool (date-prefixed
         # filenames, never overwritten) - retention is handled separately by
-        # bing-wallpaper-gc (modules/home/wallpaper) rather than this plugin's
+        # bing-wallpaper-gc (features/wallpaper/_home) rather than this plugin's
         # own single-previous-file cleanup.
         wallpaperBing = {
           enable = true;
@@ -641,7 +641,7 @@ in {
       # Saves the current clipboard image to ~/Pictures/Saved/NAME.png. DMS-specific
       # (uses dms clipboard paste), so it lives here rather than dots/bin - only
       # exists when this module is enabled, like dank-dock-toggle (dock-toggle.nix). Also
-      # bound to Ctrl+Alt+S in niri (modules/home/wm/niri/config.kdl), which
+      # bound to Ctrl+Alt+S in niri (features/niri/_home/niri/config.kdl), which
       # supplies a timestamp as NAME - see the comment there for why that bind
       # isn't DMS-gated.
       #

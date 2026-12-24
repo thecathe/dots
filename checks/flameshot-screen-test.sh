@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Behaviour of flameshot-screen (modules/home/flameshot/screen.sh) against stand-ins for
+# Behaviour of flameshot-screen (features/flameshot/_home/screen.sh) against stand-ins for
 # niri, wayland-info and flameshot (checks/flameshot-screen-stubs.sh): which screen
 # number it hands Flameshot for the output the pointer is on, with the outputs
 # announced in either order (the bug: the AOC announced before the Dell, after the

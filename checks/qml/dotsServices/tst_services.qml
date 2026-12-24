@@ -11,7 +11,7 @@ TestCase {
     visible: true
     when: windowShown
 
-    readonly property string pluginUrl: Qt.resolvedUrl("../../../modules/home/dank/plugins/dotsServices/ServicesMenu.qml")
+    readonly property string pluginUrl: Qt.resolvedUrl("../../../features/dank/_home/plugins/dotsServices/ServicesMenu.qml")
 
     // tailscale: no actions. gp and mc: actions (gp has a terminal one, mc a background one).
     // rec: reports a status word while up, and has one action that needs it up.

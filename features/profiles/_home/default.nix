@@ -1,5 +1,5 @@
 # Profiles for home-manager: named bundles behind `dots.profile.<name>.enable`, off
-# by default, with the same two rules as the NixOS ones (modules/nixos/profiles):
+# by default, with the same two rules as the NixOS ones (features/profiles/_nixos):
 # a single value is a `lib.mkDefault`, so a host's own assignment wins; a list is
 # not, so it merges with a host's.
 #

@@ -39,7 +39,7 @@
       extraPackages = with pkgs; [
         git
         ### nix
-        # nixd + alejandra live in home.packages (modules/home/default.nix) —
+        # nixd + alejandra live in home.packages (features/packages/_home.nix) —
         # they need to be on the real $PATH for VS Code's nixd process too,
         # not just wrapped into this nvim binary's own PATH.
         nix

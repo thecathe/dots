@@ -16,7 +16,7 @@
     found = lib.findFirst (m: m != null) null (map (builtins.match "    gaps ([0-9]+)") (lib.splitString "\n" (builtins.readFile ./config.kdl)));
   in
     if found == null
-    then throw "modules/home/wm/niri/config.kdl has no `    gaps N` line; niri-move-column needs it"
+    then throw "features/niri/_home/niri/config.kdl has no `    gaps N` line; niri-move-column needs it"
     else builtins.head found;
 
   # Bound to Mod+Shift+Ctrl+arrows/hjkl in config.kdl instead of the plain

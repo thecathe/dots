@@ -1,4 +1,4 @@
-# The system side of niri; its user config is modules/home/wm/niri.
+# The system side of niri; its user config is features/niri/_home/niri.
 {
   config,
   lib,

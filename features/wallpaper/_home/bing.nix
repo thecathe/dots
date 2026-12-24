@@ -9,7 +9,7 @@
   jq = "${pkgs.jq}/bin/jq";
   curl = "${pkgs.curl}/bin/curl";
 
-  # CLI wrapper around the wallpaperBing DMS plugin (see modules/home/dank/dms.nix)
+  # CLI wrapper around the wallpaperBing DMS plugin (see features/dank/_home/dms.nix)
   # and DMS core's own wallpaper-cycling feature, adding what neither provides:
   # a permanent, cross-host-synced favourites pool and a skip-to-favourites mode.
   #

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The prompt's layer segments, from the hook to the drawn prompt: real zsh processes (nested,
-# as shells are) run modules/home/shell/starship-layers/layers.zsh, which picks one of the
+# as shells are) run features/shell/_home/starship-layers/layers.zsh, which picks one of the
 # generated starship configs, and the real `starship prompt` draws from it. What is asserted
 # is the escape codes of the drawn prompt (each segment's background, each arrow's pair of
 # colours), against an oracle of the colour rule written again here in bash.

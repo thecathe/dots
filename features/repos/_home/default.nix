@@ -4,7 +4,7 @@
 # (merged into the integration branch or not) and its worktrees, and does the
 # few safe things a menu wants: fetch, delete a merged branch, remove a clean
 # worktree. The DMS bar widget that shows the same, with actions, is
-# modules/home/dank/repos-menu.nix (plugins/dotsRepos); it reads the CLI's JSON.
+# features/dank/_home/repos-menu.nix (plugins/dotsRepos); it reads the CLI's JSON.
 {
   config,
   lib,

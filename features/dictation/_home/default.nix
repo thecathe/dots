@@ -30,7 +30,7 @@
 #            (there is no release trigger), so this is start/stop, not hold to
 #            talk. voxtype's own hotkey would give hold to talk but needs the
 #            `input` group and a grab on every keyboard, so it is off.
-#   a bar indicator  the DMS plugin in ../dank/dictation-status.nix (installed
+#   a bar indicator  the DMS plugin in ../../dank/_home/dictation-status.nix (installed
 #            only where this is enabled): a microphone in the bar that is dim
 #            while idle, pulses red while recording, becomes a waveform while the
 #            speech is transcribed, and warns when the daemon is down. It runs

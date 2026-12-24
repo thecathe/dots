@@ -1,6 +1,6 @@
 # workspace configs
 .vscode
-# neovim sessions live in the private workspaces repo (see modules/home/nvim/lua/utils.lua);
+# neovim sessions live in the private workspaces repo (see features/nvim/_home/lua/utils.lua);
 # this is only the fallback used when that repo is absent
 /.nvim/*.json
 !/templates/*/.vscode

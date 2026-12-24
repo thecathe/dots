@@ -17,7 +17,7 @@
 # One exception: stylix's home-manager module. On NixOS, stylix's own NixOS module
 # imports it into every home-manager user (and copies the system's theme into it),
 # so importing it here as well would declare its options twice. `mkHome` adds it
-# for a standalone configuration, and modules/home/stylix skips the theme, with a
+# for a standalone configuration, and features/stylix/_home.nix skips the theme, with a
 # warning, where it is absent.
 {
   config,
@@ -127,7 +127,7 @@ in {
     # Needs nothing from dots' inputs, hence no dotsArgs.
     globalprotect = {imports = [home.globalprotect];};
     # The `repos` CLI and its `dots.repos` options, likewise without dotsArgs.
-    # The bar menu over it is DankMaterialShell's (modules/home/dank), so it is
+    # The bar menu over it is DankMaterialShell's (features/dank/_home), so it is
     # in `default` only and a consumer of this set gets the CLI alone.
     repos = {imports = [home.repos];};
     # The `appvol` command alone, likewise without dotsArgs; it needs only PipeWire.

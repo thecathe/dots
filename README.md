@@ -62,12 +62,12 @@ An area imported on its own (for example `homeModules.shell`) is on, because imp
 still evaluates.
 
 Profiles bundle settings that are not areas of their own, behind `dots.profile.<name>.enable` (off by default;
-`modules/nixos/profiles`). `dots.profile.base` is what any NixOS machine here has: nix housekeeping, systemd-boot,
+`features/profiles/_nixos`). `dots.profile.base` is what any NixOS machine here has: nix housekeeping, systemd-boot,
 the dots user's account, NetworkManager, PipeWire, printing and a list of everyday tools. A single value a profile
 sets is a `mkDefault`, so a host's own assignment wins; a list (packages, groups) adds to the host's instead.
 Timezone, locale and keyboard stay with the host. `dots.profile.gnome` is the GNOME desktop with GDM, its portals and a
 trimmed set of its core apps (a whole second desktop next to niri, a fallback when the window manager does not start).
-The home set has profiles of the same names (`modules/home/profiles`), separate switches, since each set must work
+The home set has profiles of the same names (`features/profiles/_home`), separate switches, since each set must work
 without the other: home `base` (home-manager managing itself, fontconfig, the checkout's `bin` on PATH) home `gnome` (GNOME Shell extensions, a
 dark GTK theme) and home `office` (LibreOffice). `dots.profile.gaming` (NixOS) is Steam with gamescope and Proton-GE, gamemode,
 the Wine and Proton tools, Lutris and the nix-gaming cache, with Steam's server port open only while hosting; home `gaming` is
