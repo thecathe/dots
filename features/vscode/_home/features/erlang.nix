@@ -2,7 +2,7 @@
   # ELP finds a project by running `erl` and `rebar3`, and refuses to start
   # when either is missing from PATH. The vscode wrapper puts these on PATH
   # only when a profile with this feature is enabled (extraPath in
-  # ../default.nix); a project's devShell normally provides them too.
+  # ../../vscode.nix); a project's devShell normally provides them too.
   extraPath = [pkgs.beamPackages.erlang pkgs.beamPackages.rebar3];
 
   extensions = with pkgs.nix-vscode-extensions.vscode-marketplace-release-universal; [

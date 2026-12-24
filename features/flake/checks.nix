@@ -30,7 +30,6 @@ in {
       // import ../../checks/check-each.nix {inherit inputs;}
       // import ../../checks/options-reference.nix {inherit inputs optionsDoc;}
       // import ../../checks/dictation-ctl.nix {inherit inputs;}
-      // import ../../checks/appvol.nix {inherit inputs;}
       // {
         formatting = pkgs.runCommand "formatting" {} ''
           ${pkgs.alejandra}/bin/alejandra --check --quiet ${inputs.self} && touch $out

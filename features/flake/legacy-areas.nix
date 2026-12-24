@@ -31,7 +31,6 @@ in {
     stylix = home + "/stylix";
     shell = home + "/shell";
     firefox = home + "/firefox";
-    vscode = home + "/vscode";
     obsidian = home + "/obsidian";
     opam = home + "/opam";
     globalprotect = home + "/globalprotect";
@@ -42,7 +41,6 @@ in {
     repos = home + "/repos";
     group = home + "/group";
     services-cli = home + "/services";
-    appvol = home + "/appvol";
     epi = home + "/epi";
     rebuild = home + "/rebuild";
     profiles = home + "/profiles";
@@ -65,7 +63,6 @@ in {
     docker = nixos + "/docker.nix";
     gpu-screen-recorder = nixos + "/gpu-screen-recorder.nix";
     nix-ld = nixos + "/nix-ld.nix";
-    vscode = nixos + "/vscode.nix";
     network-sharing = nixos + "/network-sharing.nix";
     tailscale = nixos + "/tailscale.nix";
     stylix = nixos + "/stylix.nix";
