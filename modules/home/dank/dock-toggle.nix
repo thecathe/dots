@@ -30,7 +30,7 @@
     fi
   '';
 in {
-  imports = [../checkout.nix];
+  imports = [../../../features/checkout/_home.nix];
 
   # showDock is state, not config: DMS persists it into settings.json with
   # everything else, but dank-dock-toggle flips it ad hoc. Declaring it here

@@ -12,7 +12,7 @@
     pkgs.writeText name (builtins.unsafeDiscardStringContext drv.drvPath);
 
   # A host built from a template gets kitty's terminfo entry in ~/.terminfo
-  # (modules/home/terminfo.nix) without being told to. Without it, ssh from
+  # (features/terminfo/_home.nix) without being told to. Without it, ssh from
   # kitty into the host garbles the line editor. `files` is the host user's
   # home.file.
   withKittyTerminfo = name: files:
@@ -21,7 +21,7 @@
     "${name}: kitty's terminfo is not installed in ~/.terminfo";
 
   # On NixOS it is also in the system packages, which is what root sees
-  # (modules/nixos/terminfo.nix); ~/.terminfo cannot reach root's own home.
+  # (features/terminfo/_nixos.nix); ~/.terminfo cannot reach root's own home.
   withSystemKittyTerminfo = name: packages:
     lib.throwIfNot
     (lib.any (p: let s = toString p; in lib.hasInfix "-kitty-" s && lib.hasSuffix "-terminfo" s) packages)

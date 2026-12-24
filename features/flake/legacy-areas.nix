@@ -10,54 +10,26 @@
 let
   home = ../../modules/home;
   nixos = ../../modules/nixos;
-  shared = ../../modules/shared;
 in {
   flake.modules.homeManager = {
-    identity = shared + "/identity.nix";
-    services = shared + "/services.nix";
-    # dots' general-purpose package list (dots.packages), and the defaults this
-    # set gives other areas' options.
-    packages = home + "/packages.nix";
-    nixd = home + "/nixd.nix";
-    nix-your-shell = home + "/nix-your-shell.nix";
     wm = home + "/wm";
     dank = home + "/dank";
     wallpaper = home + "/wallpaper";
-    music = home + "/music";
-    latex = home + "/latex.nix";
-    terminfo = home + "/terminfo.nix";
-    git = home + "/git";
     nvim = home + "/nvim";
     stylix = home + "/stylix";
     shell = home + "/shell";
     firefox = home + "/firefox";
-    obsidian = home + "/obsidian";
-    opam = home + "/opam";
-    globalprotect = home + "/globalprotect";
     dictation = home + "/dictation";
     flameshot = home + "/flameshot";
-    zathura = home + "/zathura";
-    navi = home + "/navi";
-    repos = home + "/repos";
-    group = home + "/group";
-    services-cli = home + "/services";
-    epi = home + "/epi";
-    rebuild = home + "/rebuild";
     profiles = home + "/profiles";
   };
 
   flake.modules.nixos = {
-    identity = shared + "/identity.nix";
-    services = shared + "/services.nix";
-    services-system = nixos + "/services.nix";
     media = nixos + "/media";
     torrent = nixos + "/torrent";
     waydroid = nixos + "/waydroid";
-    git = nixos + "/git.nix";
     zsh = nixos + "/zsh.nix";
-    terminfo = nixos + "/terminfo.nix";
     direnv = nixos + "/direnv.nix";
-    fonts = nixos + "/fonts.nix";
     firefox = nixos + "/firefox.nix";
     nautilus = nixos + "/nautilus.nix";
     docker = nixos + "/docker.nix";

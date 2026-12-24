@@ -103,7 +103,7 @@ in {
   flake.lib = {
     inherit (hostLib) mkNixos mkHome;
     # Font packages shared by every host: `dots.lib.fonts pkgs`.
-    fonts = import ../../modules/shared/fonts.nix;
+    fonts = import ../../features/fonts/_fonts.nix;
   };
 
   flake.homeModules = {

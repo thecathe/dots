@@ -106,10 +106,10 @@
   in {
     key = "dots-vscode-home";
 
-    # modules/home/nixd.nix declares dots.nixd, which _home/features/nix.nix reads:
+    # features/nixd/_home.nix declares dots.nixd, which _home/features/nix.nix reads:
     # imported here so the vscode module also works when imported on its own
     # (modules dedupe by path).
-    imports = [./_home/profile-ui-state.nix ./_home/workspaces.nix ../../modules/home/nixd.nix];
+    imports = [./_home/profile-ui-state.nix ./_home/workspaces.nix ../../features/nixd/_home.nix];
 
     options.dots.vscode = {
       enable = lib.mkEnableOption "VS Code with dots' settings, keybindings and profiles";

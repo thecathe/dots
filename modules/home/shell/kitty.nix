@@ -6,7 +6,7 @@
   # stylix's monospace font, or null where this module is used without stylix.
   monoFont = lib.attrByPath ["stylix" "fonts" "monospace" "name"] null config;
 in {
-  imports = [../checkout.nix];
+  imports = [../../../features/checkout/_home.nix];
 
   # kitty runs draw_title() from this file for `{custom}` in tab_title_template. It is loaded from kitty's
   # config directory, so it cannot live next to the config in the store.

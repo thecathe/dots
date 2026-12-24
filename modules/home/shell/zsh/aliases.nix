@@ -5,7 +5,7 @@
 }: let
   aliasDir = "${config.dots.checkout}/modules/home/shell/zsh";
 in {
-  imports = [../../checkout.nix];
+  imports = [../../../../features/checkout/_home.nix];
 
   config = lib.mkIf config.dots.shell.enable {
     programs.zsh.initContent = lib.mkOrder 1200 ''

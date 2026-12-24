@@ -4,7 +4,7 @@
 # polls: opening the popout, or resting the pointer on the bar pill for
 # dots.repos.hoverDelayMs (which then grows to an overview of the counts), runs
 # `repos --json` once, the latter only if the last check is older than half a
-# minute (modules/home/repos). A
+# minute (features/repos/_home). A
 # repository's row opens to its branches and worktrees and the actions: fetch,
 # open the directory, a terminal there, VS Code there, delete a merged branch,
 # remove a clean worktree; and in the header, push (merging first only when
@@ -31,7 +31,7 @@
 in {
   # The options the menu reads, so this file also works imported on its own
   # (modules dedupe by path).
-  imports = [../repos];
+  imports = [../../../features/repos/_home];
 
   config = lib.mkIf (cfg.enable && config.dots.dank.enable) {
     programs.dank-material-shell.plugins.dotsRepos = {

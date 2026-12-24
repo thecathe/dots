@@ -6,7 +6,7 @@ pkgs.writeShellApplication {
   name = "check";
   runtimeInputs = [
     pkgs.gawk
-    (import ../../modules/home/rebuild/snapshot-package.nix {inherit pkgs;})
+    (import ../../features/rebuild/_home/snapshot-package.nix {inherit pkgs;})
     pkgs.coreutils
     pkgs.gnugrep
     pkgs.gnused

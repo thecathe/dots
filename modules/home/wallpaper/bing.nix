@@ -320,7 +320,7 @@
     ${dms} ipc call toast info "Backfilled $fetched wallpaper(s), $skipped already present" || true
   '';
 in {
-  imports = [../checkout.nix];
+  imports = [../../../features/checkout/_home.nix];
 
   # The plugin re-applies today's image whenever one of its checks (every 3
   # hours, and at dailyRefreshTime) finds nothing new to download, so a

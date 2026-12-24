@@ -372,7 +372,7 @@ in {
         };
       };
     };
-    alone' = extra: (lib.evalModules {modules = [../modules/home/epi stand-ins {dots.epi.enable = true;} extra];}).config;
+    alone' = extra: (lib.evalModules {modules = [../features/epi/_home.nix stand-ins {dots.epi.enable = true;} extra];}).config;
     failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
     mentions = word: c: lib.any (lib.hasInfix word) (failed c);
   in

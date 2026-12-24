@@ -83,7 +83,7 @@
   # with a portal it evaluates; enabled without one it must be refused. It must
   # also register the handler for the sign-in's `globalprotectcallback:` link, or
   # the browser's final page does nothing.
-  globalprotectModule = "${dots}/modules/home/globalprotect";
+  globalprotectModule = "${dots}/features/globalprotect/_home.nix";
   globalprotectConsumer = let
     noPortalEvaluates = (builtins.tryEval (consumer [globalprotectModule {dots.globalprotect.enable = true;}])).success;
     modules = [
@@ -509,7 +509,7 @@
   # so the menu's wiring did not come with it.
   reposConsumer = let
     lib = inputs.nixpkgs.lib;
-    package = import "${dots}/modules/home/repos/package.nix";
+    package = import "${dots}/features/repos/_home/package.nix";
     root = "/home/consumer/Documents/git";
     args = {
       owners = ["me"];
@@ -570,10 +570,10 @@
   # one name are refused (across services, and across one service's actions), the
   # name and the limit are options, and the command is installed when, and only
   # when, there is an entry, unless switched off.
-  servicesModule = "${dots}/modules/home/services";
+  servicesModule = "${dots}/features/services/_home";
   servicesConsumer = let
     lib = inputs.nixpkgs.lib;
-    package = import "${dots}/modules/home/services/package.nix";
+    package = import "${dots}/features/services/_home/package.nix";
     entry = extra:
       {
         up = ["up"];

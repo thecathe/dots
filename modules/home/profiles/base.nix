@@ -9,7 +9,7 @@
 }: let
   inherit (lib) mkDefault;
 in {
-  imports = [../checkout.nix];
+  imports = [../../../features/checkout/_home.nix];
 
   options.dots.profile.base.enable = lib.mkEnableOption "the home base profile: home-manager managing itself, fontconfig, and the checkout's bin on PATH";
 

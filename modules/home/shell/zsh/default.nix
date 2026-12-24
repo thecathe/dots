@@ -4,7 +4,7 @@
   lib,
   ...
 }: {
-  imports = [./aliases.nix ../../checkout.nix];
+  imports = [./aliases.nix ../../../../features/checkout/_home.nix];
 
   config = lib.mkIf config.dots.shell.enable {
     programs.bash.sessionVariables = {KP_EDITOR = "neovide";};

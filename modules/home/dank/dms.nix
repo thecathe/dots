@@ -411,7 +411,7 @@
     '';
   };
 in {
-  imports = [../checkout.nix];
+  imports = [../../../features/checkout/_home.nix];
 
   options.dots.dank.settingsState = lib.mkOption {
     type = lib.types.attrsOf lib.types.anything;

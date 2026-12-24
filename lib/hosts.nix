@@ -11,7 +11,7 @@
   inherit (inputs) nixpkgs home-manager;
   system = "x86_64-linux";
 
-  unfreeAllowList = import ../modules/shared/unfree.nix;
+  unfreeAllowList = import ./unfree.nix;
   mkUnfreePredicate = extra: pkg: builtins.elem (nixpkgs.lib.getName pkg) (unfreeAllowList ++ extra);
 
   overlays = [inputs.nix-vscode-extensions.overlays.default];
