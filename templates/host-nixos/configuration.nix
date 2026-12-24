@@ -1,18 +1,11 @@
-# The machine itself. Everything shared comes from dots.nixosModules.default;
+# The machine itself. What is shared comes from dots, by feature;
 # add here only what is specific to this machine.
 {inputs, ...}: {
-  imports = [inputs.dots.nixosModules.default];
+  # The system half of the features in home.nix. `base` is boot, the user, networking,
+  # sound and everyday tools, so what follows only names this machine.
+  imports = with inputs.dots.features.nixos; [base desktop dev];
 
   networking.hostName = "NEW_HOST";
-  networking.networkmanager.enable = true;
-
-  users.users.NEW_USER = {
-    isNormalUser = true;
-    extraGroups = ["networkmanager" "wheel"];
-  };
-
-  boot.loader.systemd-boot.enable = true;
-  boot.loader.efi.canTouchEfiVariables = true;
 
   time.timeZone = "Europe/London";
   i18n.defaultLocale = "en_GB.UTF-8";

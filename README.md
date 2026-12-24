@@ -24,11 +24,10 @@
 
 - `./bin/` -> scripts
 - `./features/` -> one directory per feature (git, shell, dank, vscode, ...), each holding its NixOS and home-manager
-  modules together: `features/<name>/<name>.nix` is a flake-parts module, found by import-tree, that publishes them under
-  `flake.modules.nixos.<name>` / `flake.modules.homeManager.<name>`; the modules themselves, and anything else that is not
-  a flake-parts module, sit beside it under a name starting `_`. `features/flake/` holds the flake's own outputs: the
-  module sets hosts import (`homeModules.*`, `nixosModules.default`, built from `flake.modules`), the tools, the checks
-  and the templates
+  modules together: `features/<name>/<name>.nix` is a flake-parts module, found by import-tree, that declares the feature
+  (what it is, its modules, what it needs); the modules themselves, and anything else that is not a flake-parts module, sit
+  beside it under a name starting `_`. `features/flake/` holds how features are declared and published (`features.nix`), the
+  constructors, the tools, the checks and the templates
 - `./lib/` -> `mkNixos` / `mkHome`, the host constructors (exported as `lib`), the unfree allow-list, and
   `options-doc.nix`, the options reference generator
 - `./modules/home/` -> only the files edited in place through the checkout (`dots.checkout`): DMS's settings and the
@@ -42,51 +41,46 @@
 
 dots defines no machines. A machine is a small flake in its own repo that consumes dots: it calls
 `dots.lib.mkNixos` (NixOS plus home-manager) or `dots.lib.mkHome` (standalone home-manager), imports
-`dots.nixosModules.default` / `dots.homeModules.default`, and adds only what is specific to it. dots exports
-the constructors and module sets, and hosts reuse dots' inputs, so there is a single set of version pins.
+the features it wants, and adds only what is specific to it. dots exports
+the constructors and the features, and hosts reuse dots' inputs, so there is a single set of version pins.
 Per-host manual setup steps live with the host definitions, not here.
 
-The two module sets are self-contained: they import the upstream modules whose options they set
-(DankMaterialShell and its plugin registry, DankSearch, DankCalendar), so each works in a plain
-home-manager or NixOS configuration without the constructors (the `module-sets-*` checks prove it). The
-colours and fonts (console, Qt, the login screen, kitty, tmux, Firefox, ...) come from one palette and one
-font list, `dots.theme` (`features/theme`); under NixOS home-manager follows the system's.
-`dots.checkout` (default `~/dots`) says where the mutable working copy lives, which the modules that write
-into it (DMS settings, Claude settings, wallpaper favourites) read.
+A machine has what it imports. Each feature is a module, `dots.features.home.<name>` or `dots.features.nixos.<name>`:
 
-A host can instead choose its features by importing them, which is where dots is going (the switches will be removed
-once every consumer has moved): `dots.features.home.<name>` and `dots.features.nixos.<name>`
-(`features/flake/feature-imports.nix`). Importing one gives the feature, the features it needs and its switch turned
-on. `base`, `desktop` and `dev` are bundles of the features the author's machines share; the rest (`dictation`,
-`flameshot`, `gaming`, `samba`, ...) are imported by name. Use these or the `default` set in one configuration, not
-both: each imports DankMaterialShell's modules, whose options would then be declared twice. The `feature-imports-*`
-checks import every feature alone.
+```nix
+imports = with inputs.dots.features.home; [base desktop dev dictation];
+```
 
-Every area of a set has a `dots.<area>.enable` switch, so a machine leaves out what it does not want
-without `mkForce`: for example `dots.dank.enable = false;` on a laptop without the DMS shell. Most areas are on
-by default. Those that are personal to the author's setup, or reach beyond the machine, are off by default and a
-host turns them on: `dots.obsidian`, and on NixOS `dots.media` and
-`dots.tailscale`, besides the ones that were always opt-in (`dots.vscode` (`homeModules.default` turns it on),
-`dictation`, `globalprotect`, `repos`, `appvol`, `rebuild`, `epi` (the host supplies its packages), and on NixOS `docker`, `samba`, `torrent`, `waydroid`, `immich`, `meelo`,
-`gpuScreenRecorder`). `dots.flameshot` is on by default (a host with more than one output also needs
-`dots.flameshot.wlrScreenshotPortal`, see its description). The generated
-[options reference](https://github.com/thecathe/dots/blob/options-reference/options-home.md) lists every switch and what each set leaves it at.
-An area imported on its own (for example `homeModules.shell`) is on, because importing it is the opt-in.
-`module-sets-gates` proves the switches: each one does something, and a configuration with every switch off
-still evaluates.
+Importing one brings the features it needs along, and there are no `enable` switches: a feature that is not imported is
+not there, its options included. `base`, `desktop` and `dev` are bundles of what the author's machines share; the rest
+(`dictation`, `flameshot`, `gaming`, `gnome`, `office`, `samba`, ...) is imported by name. A machine that wants less than a
+bundle lists that bundle's features itself (they are its `needs`). The
+[options reference](https://github.com/thecathe/dots/blob/options-reference/options-home.md) lists every feature with what
+it adds. Mind Nix's scoping: a local name such as `base = ...` beats the one `with` brings in.
 
-Profiles bundle settings that are not areas of their own, behind `dots.profile.<name>.enable` (off by default;
-`features/profiles/_nixos`). `dots.profile.base` is what any NixOS machine here has: nix housekeeping, systemd-boot,
-the dots user's account, NetworkManager, PipeWire, printing and a list of everyday tools. A single value a profile
-sets is a `mkDefault`, so a host's own assignment wins; a list (packages, groups) adds to the host's instead.
-Timezone, locale and keyboard stay with the host. `dots.profile.gnome` is the GNOME desktop with GDM, its portals and a
-trimmed set of its core apps (a whole second desktop next to niri, a fallback when the window manager does not start).
-The home set has profiles of the same names (`features/profiles/_home`), separate switches, since each set must work
-without the other: home `base` (home-manager managing itself, fontconfig, the checkout's `bin` on PATH) home `gnome` (GNOME Shell extensions, a
-dark GTK theme) and home `office` (LibreOffice). `dots.profile.gaming` (NixOS) is Steam with gamescope and Proton-GE, gamemode,
-the Wine and Proton tools, Lutris and the nix-gaming cache, with Steam's server port open only while hosting; home `gaming` is
-its launcher entry, whose `steamEnv` carries what one GPU needs (the kernel, PipeWire's latency and the GPU driver are not in it). `dots.loginSessions` (NixOS) says which session GDM starts for
-each account, for a machine where two accounts want different ones; see its description.
+Each feature imports the upstream modules whose options it sets (DankMaterialShell and its plugin registry, DankSearch,
+DankCalendar, nix-gaming), so it works in a plain home-manager or NixOS configuration without the constructors (the
+`features-*` checks import each one alone to prove it). The colours and fonts (console, Qt, the login screen, kitty, tmux,
+Firefox, ...) come from one palette and one font list, `dots.theme` (`features/theme`); under NixOS home-manager follows
+the system's. `dots.checkout` (default `~/dots`) says where the mutable working copy lives, which the modules that write
+into it (DMS settings, wallpaper favourites) read.
+
+To add a feature, add its directory: `features/<name>/<name>.nix` sets `features.home.<name>` and/or
+`features.nixos.<name>` with a `description`, its `modules`, and what it `needs`, and `checks/features.nix` gets a line
+saying what importing it adds. A single value a feature sets for a whole machine (`base`, `gnome`, `gaming`) is a
+`mkDefault`, so a host's own assignment wins; a list (packages, groups) adds to the host's instead. An option that only
+tunes a feature (`dots.niri.closeView.enable`, `dots.shell.starship.layers.enable`, ...) stays an option.
+
+On NixOS, `base` is nix housekeeping, systemd-boot, the dots user's account, NetworkManager, PipeWire, printing and everyday
+tools; timezone, locale and keyboard stay with the host. `gnome` is a whole second desktop next to niri, a fallback for when
+the window manager does not start. `gaming` is Steam with gamescope and Proton-GE, gamemode, the Wine and Proton tools,
+Lutris and the nix-gaming cache, with Steam's server port open only while hosting; the kernel, PipeWire's latency and the GPU
+driver are not in it. Its home half is Steam's launcher entry, whose `dots.profile.gaming.steamEnv` carries what one GPU
+needs. A host with more than one output that imports `flameshot` also needs `dots.flameshot.wlrScreenshotPortal`.
+`dots.loginSessions` (NixOS) says which session GDM starts for each account.
+
+`homeModules.<name>` (flameshot, globalprotect, nvim, repos, shell, vscode) are old names kept for a flake that has not
+moved yet (`features/flake/home-modules.nix`); do not use them in a new one.
 
 To change dots without breaking a machine, test the change against every machine before merging. `check`
 (`tools/check`) does it for any flake that consumes dots: run in that flake, `nix run github:thecathe/dots#check --
@@ -100,10 +94,9 @@ its options.
 ## options
 
 Everything dots lets a host set is under `dots.*`, and every option has a description. The generated reference is
-[options-home.md](https://github.com/thecathe/dots/blob/options-reference/options-home.md) (for
-`homeModules.default`) and [options-nixos.md](https://github.com/thecathe/dots/blob/options-reference/options-nixos.md)
-(for `nixosModules.default`): a table of the `dots.<area>.enable` switches and what each set leaves them at, then every
-option with its type, default, example and the file that declares it. The pages are not in this branch: a GitHub Action
+[options-home.md](https://github.com/thecathe/dots/blob/options-reference/options-home.md) (home-manager)
+and [options-nixos.md](https://github.com/thecathe/dots/blob/options-reference/options-nixos.md) (NixOS): a
+table of the features with what importing each one adds, then every option with its type, default, example and the file that declares it. The pages are not in this branch: a GitHub Action
 (`.github/workflows/options-reference.yml`) builds them on every push to `main` and publishes them to the
 `options-reference` branch, where GitHub renders them. To change one, change the option's `description` in its module.
 `nix build .#options-reference` makes the same pages locally, plus `options-*.json` for tools. The `options-reference`
@@ -115,7 +108,7 @@ shows a value from the evaluation (the placeholder user, a store path) because i
 `nix run .#check-each` runs every check of the flake, one at a time, each in a Nix process of its own under a memory
 ceiling (`systemd-run --user --scope`, 6 GiB, no swap; `--cap SIZE` changes it). It exists because `nix flake check` runs
 all the checks inside a single process, whose memory is the sum of their evaluations: it outgrew 10 GiB and was killed by
-the kernel. Run one at a time, the peak is that of the largest check (`module-sets-gates`, about 5 GiB), and the whole
+the kernel. Run one at a time, the peak is that of the largest check (`features-epi`, about 4 GiB), and the whole
 run takes about five minutes. The line for each check says `ok`, `FAIL` (with the tail of its log) or `KILLED`: killed at
 the ceiling means the check was **not run**, which is neither a pass nor a failure of the code. The exit status is 0 when
 everything passed, 1 when something failed, 3 when nothing failed but something was killed, and 2 for a setup problem.

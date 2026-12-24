@@ -43,6 +43,6 @@ and every other machine built on it. The flake declares it as `formatter`: nothi
 
 Nothing to set up. Without kitty's terminfo entry, `ssh NEW_HOST` from kitty finds no definition for
 `xterm-kitty` and the shell's line editor garbles what is typed. Two imports supply it, so keep both:
-`home.nix` imports `dots.homeModules.default`, which puts the entry in your `~/.terminfo`, and
-`configuration.nix` imports `dots.nixosModules.default`, which installs it system-wide, so root has it too
+`home.nix` imports the `base` feature, which puts the entry in your `~/.terminfo`, and
+`configuration.nix` imports the NixOS one, which installs it system-wide, so root has it too
 (`sudo -i`, root's own logins).
