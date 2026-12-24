@@ -39,16 +39,6 @@
     niri = config.wayland.windowManager.niri.package;
   };
 
-  # Bound to Mod+Alt+B in config.kdl: Ctrl+Shift+T for Firefox on the workspace
-  # you are on, without the spare window that Mod+B then Ctrl+Shift+T leaves when
-  # a whole window was the last thing closed (see firefox-reopen.sh). It presses
-  # the keys with dotool, which needs access to /dev/uinput (a host without it
-  # gets a notification instead).
-  niriFirefoxReopen = import ./firefox-reopen.nix {
-    inherit pkgs;
-    niri = config.wayland.windowManager.niri.package;
-  };
-
   # Runs for the whole session as the user service below: after the focused window
   # closes, brings the neighbours of the window niri focuses next into view (see
   # close-view.sh for what it does and why niri does not).
@@ -258,7 +248,6 @@ in {
       pkgs.swaybg # wallpaper
       niriMoveColumn
       niriDmsOutputs
-      niriFirefoxReopen
       niriCloseView
       niriCloseWindow
     ];

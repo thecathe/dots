@@ -1,5 +1,5 @@
 # How the niri helpers are wired into a home configuration (evaluation only; the scripts'
-# behaviour is checked by niri-firefox-reopen and niri-close-view). The listener was once
+# behaviour is checked by niri-close-view). The listener was once
 # started by a `spawn-at-startup` line, which runs only when niri starts, so after a
 # rebuild nothing ran it until the next login, and its check, which runs the script
 # against stand-ins, could not notice. This is the check that would have.
@@ -46,10 +46,8 @@ in {
     "niri-wiring: niri-close-view is started by a spawn-at-startup line again: that runs only at login, so after a rebuild it would not be running";
     assert lib.assertMsg (!(off.config.systemd.user.services ? niri-close-view))
     "niri-wiring: dots.niri.closeView.enable = false still defines the service";
-    assert lib.assertMsg (hasPackage on "niri-close-view" && hasPackage on "niri-firefox-reopen")
-    "niri-wiring: niri-close-view or niri-firefox-reopen is not installed";
-    assert lib.assertMsg (lib.hasInfix "Mod+Alt+B" kdl && lib.hasInfix ''spawn "niri-firefox-reopen"'' kdl)
-    "niri-wiring: the Mod+Alt+B bind for niri-firefox-reopen is missing";
+    assert lib.assertMsg (hasPackage on "niri-close-view")
+    "niri-wiring: niri-close-view is not installed";
     assert lib.assertMsg (hasPackage on "niri-close-window")
     "niri-wiring: niri-close-window is not installed";
     assert lib.assertMsg (lib.hasInfix ''Mod+Q repeat=false { spawn "niri-close-window"; }'' kdl)
