@@ -3,8 +3,9 @@
   lib,
   ...
 }: let
-  # stylix's monospace font, or null where this module is used without stylix.
-  monoFont = lib.attrByPath ["stylix" "fonts" "monospace" "name"] null config;
+  # The theme's monospace font (features/theme), or null where this module is used without it
+  # (a flake that imports only the shell), which leaves kitty's own default.
+  monoFont = lib.attrByPath ["dots" "theme" "fonts" "monospace" "name"] null config;
 in {
   imports = [../../../features/checkout/_home.nix];
 

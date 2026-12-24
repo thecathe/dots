@@ -85,6 +85,7 @@
     niri = c: c.wayland.windowManager.niri.enable;
     flameshot = c: c.systemd.user.services ? flameshot;
     opam = c: c.home.activation ? opamGlobalSwitch;
+    theme = c: c.xresources.properties ? "*color0";
     terminfo = c: c.home.file ? ".terminfo";
     latex = c: hasPackage "tectonic-wrapped" c.home.packages;
     music = c: hasPackage "playerctl" c.home.packages;
@@ -105,6 +106,7 @@
     nautilus = c: c.services.gvfs.enable;
     nixLd = c: c.programs.nix-ld.enable;
     niri = c: c.programs.niri.enable;
+    theme = c: c.console.colors != [];
     terminfo = c: lib.any (p: lib.hasInfix "-kitty-" (toString p) && lib.hasSuffix "-terminfo" (toString p)) c.environment.systemPackages;
     vscode = c: hasPackage "vscode" c.environment.systemPackages;
     zsh = c: c.programs.zsh.enable;
