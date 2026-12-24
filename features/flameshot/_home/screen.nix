@@ -4,8 +4,8 @@
 #
 # `niri` is the compositor's own package in the module, so the `niri msg` client
 # and the running compositor are the same version; `flameshot` is the package the
-# module runs (the patched one with `boundingBoxCrop`); `waylandInfo` is whatever
-# provides a `wayland-info` command.
+# module runs; `waylandInfo` is whatever provides a `wayland-info`
+# command.
 {
   pkgs,
   niri,
