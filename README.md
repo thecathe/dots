@@ -79,9 +79,6 @@ driver are not in it. Its home half is Steam's launcher entry, whose `dots.profi
 needs. A host with more than one output that imports `flameshot` also needs `dots.flameshot.wlrScreenshotPortal`.
 `dots.loginSessions` (NixOS) says which session GDM starts for each account.
 
-`homeModules.<name>` (flameshot, globalprotect, nvim, repos, shell, vscode) are old names kept for a flake that has not
-moved yet (`features/flake/home-modules.nix`); do not use them in a new one.
-
 To change dots without breaking a machine, test the change against every machine before merging. `check`
 (`tools/check`) does it for any flake that consumes dots: run in that flake, `nix run github:thecathe/dots#check --
 ~/dots` evaluates each of its `nixosConfigurations` and `homeConfigurations` against a local dots checkout,

@@ -197,30 +197,8 @@
       assert lib.assertMsg (drvPath.${class} (eval.${class} (shared class ++ shared class)) == drvPath.${class} e) "features: importing the ${class} bundles twice changes the configuration";
         write name (drvPath.${class} e);
   };
-
-  # The old names a second user's flake still imports (features/flake/home-modules.nix):
-  # each is the feature, its `enable = true` still accepted, with a warning that says what
-  # to do, and `enable = false` refused.
-  compat = let
-    names = lib.attrNames dots.homeModules;
-    values = lib.concatMap (n: lib.toList (hostValues.home.${n} or {})) names;
-    old = extra: eval.home (map (n: dots.homeModules.${n}) names ++ values ++ extra);
-    set = v: map (n: {dots.${n}.enable = v;}) names;
-    enabled = old (set true);
-    unwarned = lib.filter (n: !(lib.any (lib.hasPrefix "dots.${n}.enable is no longer needed") enabled.config.warnings)) names;
-    # Asked of one at a time: which of them accept `false`.
-    accepts = lib.filter (n: (builtins.tryEval (drvPath.home (old [{dots.${n}.enable = false;}]))).success) names;
-  in {
-    features-compat =
-      assert lib.assertMsg (drvPath.home (old []) == drvPath.home (eval.home (map (n: dots.features.home.${n}) names ++ values ++ [{dots.servicesCli.enable = false;}]))) "features-compat: homeModules.* are not the features of the same names (less the `services` command that comes with globalprotect)";
-      assert lib.assertMsg (drvPath.home enabled == drvPath.home (old [])) "features-compat: `enable = true` changes the configuration";
-      assert lib.assertMsg (unwarned == [] && !(lib.any (lib.hasInfix "is no longer needed") (old []).config.warnings)) "features-compat: the warning is missing for ${toString unwarned}, or is shown with nothing set";
-      assert lib.assertMsg (accepts == []) "features-compat: `enable = false` is accepted, and does nothing, for ${toString accepts}";
-        write "features-compat" (drvPath.home enabled);
-  };
 in
   aloneChecks "home"
   // aloneChecks "nixos"
   // bundleCheck "home"
   // bundleCheck "nixos"
-  // compat
