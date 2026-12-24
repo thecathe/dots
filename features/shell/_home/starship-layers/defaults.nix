@@ -9,11 +9,11 @@
 # often do not survive a chat or an editor, so the codepoint is the safe way.
 #
 # Colours: names of the prompt's palette, which starship draws every segment from too (the
-# list is in ../palette.nix, one level up, and a host can add to it with
-# `dots.shell.starship.palette`), or a literal "#rrggbb". Each kind needs two different ones,
-# the second for a layer nested in another of the same kind (a layer takes the first colour of
-# its kind's list that differs from the layer outside it). The ssh colour may be no layer's.
-# None may be the prompt's first segment's (`color_orange`) or the directory's
+# list is in features/theme/_starship-palette.nix, with the other palettes, and a host can add
+# to it with `dots.shell.starship.palette`), or a literal "#rrggbb". Each kind needs two
+# different ones, the second for a layer nested in another of the same kind (a layer takes the
+# first colour of its kind's list that differs from the layer outside it). The ssh colour may be
+# no layer's. None may be the prompt's first segment's (`color_orange`) or the directory's
 # (`color_yellow`), which sit either side; whichever rule is broken, the build says so.
 #
 # The layers sit between that orange and yellow, so they take the warm, faded end of the
