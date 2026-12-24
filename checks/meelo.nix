@@ -1,7 +1,7 @@
 # dots.meelo (features/media/_nixos/meelo). Two things:
 #
 #  - What the module makes of a NixOS configuration, evaluated (nothing built):
-#    off unless asked for, a clear refusal without Docker, a unit that nothing
+#    nothing unless imported, a clear refusal without Docker, a unit that nothing
 #    starts at boot and a rebuild does not restart, the polkit rule that lets
 #    the user switch it without a password, the `meelo` command, and a release
 #    that releases.nix does not know is refused.
@@ -39,15 +39,12 @@
     };
 
   enabled = {
-    dots.docker.enable = true;
-    dots.meelo = {
-      enable = true;
-      directory = "/mnt/data/Multimedia/Meelo";
-    };
+    imports = [dots.features.nixos.meelo];
+    dots.meelo.directory = "/mnt/data/Multimedia/Meelo";
   };
-  off = (nixos [dots.nixosModules.default]).config;
-  on = (nixos [dots.nixosModules.default enabled]).config;
-  withoutDocker = (nixos [dots.nixosModules.default {dots.meelo.enable = true;}]).config;
+  off = (nixos (with dots.features.nixos; [base desktop dev])).config;
+  on = (nixos [enabled]).config;
+  withoutDocker = (nixos [enabled {virtualisation.docker.enable = lib.mkForce false;}]).config;
 
   failedAssertions = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
   unit = on.systemd.services.meelo;
@@ -80,9 +77,9 @@
 in {
   meelo =
     assert lib.assertMsg (!(off.dots.services ? meelo) && !(off.systemd.services ? meelo))
-    "meelo: the module does something while dots.meelo.enable is off";
-    assert lib.assertMsg (lib.any (m: lib.hasInfix "dots.docker.enable" m) (failedAssertions withoutDocker))
-    "meelo: enabling it without Docker is not refused with a message that names dots.docker.enable";
+    "meelo: the module is there without being imported";
+    assert lib.assertMsg (lib.any (m: lib.hasInfix "import the docker feature" m) (failedAssertions withoutDocker))
+    "meelo: running it without Docker is not refused with a message that names the docker feature";
     assert lib.assertMsg (failedAssertions on == [])
     "meelo: enabled with Docker it fails an assertion (${toString (failedAssertions on)})";
     assert lib.assertMsg (unit.wantedBy == [] && unit.serviceConfig.Type == "oneshot" && unit.serviceConfig.RemainAfterExit)
@@ -103,7 +100,7 @@ in {
     "meelo: the user may not start and stop meelo.service without a password";
     assert lib.assertMsg (lib.any (p: lib.getName p == "meelo") on.environment.systemPackages)
     "meelo: the `meelo` command is not installed";
-    assert lib.assertMsg (!(builtins.tryEval (nixos [dots.nixosModules.default enabled {dots.meelo.version = "v0.0.0";}]).config.dots.meelo.version).success)
+    assert lib.assertMsg (!(builtins.tryEval (nixos [enabled {dots.meelo.version = "v0.0.0";}]).config.dots.meelo.version).success)
     "meelo: a release releases.nix does not list was accepted";
       pkgs.runCommand "meelo-behaviour" {
         nativeBuildInputs = [pkgs.jq];

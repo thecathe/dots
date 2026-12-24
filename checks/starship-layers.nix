@@ -6,7 +6,7 @@
 #    configuration of its own (one shown layer, three colours, kinds sharing a colour).
 #    It builds the generated configs, which are copies of one file.
 #  - consumer-starship-layers: what reaches the hook from Nix, and what is refused,
-#    evaluation only. A second user imports `homeModules.shell` alone, so that is what is
+#    evaluation only. A second user imports the `shell` feature without the rest, so that is what is
 #    evaluated here.
 {inputs}: let
   system = "x86_64-linux";
@@ -27,7 +27,7 @@
           home.homeDirectory = "/home/consumer";
           home.stateVersion = "25.11";
         }
-        dots.homeModules.shell
+        dots.features.home.shell
         extra
       ];
     };

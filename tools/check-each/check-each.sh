@@ -27,7 +27,7 @@
 #                 removed when everything passed)
 #
 # After the checks, unless CHECKs were named, the other outputs `nix flake check` would
-# also evaluate are evaluated one by one in the same way: homeModules, nixosModules,
+# also evaluate are evaluated one by one in the same way: homeModules, nixosModules, features,
 # templates, lib (their attribute names), packages and devShells (each derivation's
 # path), apps (each program) and the formatter. One the flake does not have is skipped.
 # That is a lighter test than `nix flake check`'s own (the checks exercise the modules
@@ -190,7 +190,7 @@ if [ -n "$outputs" ] && [ "${#want[@]}" -eq 0 ]; then
   echo
   echo "the flake's other outputs:"
   skip_missing=1
-  for o in homeModules nixosModules templates lib; do
+  for o in homeModules nixosModules features templates lib; do
     step "output:$o" nix eval --json "$flake#$o" --apply builtins.attrNames
   done
   step "output:packages" nix eval --json "$flake#packages.$system" --apply 'ps: builtins.mapAttrs (_: p: p.drvPath) ps'

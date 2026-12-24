@@ -1,6 +1,6 @@
 # Evaluation-only checks standing in for downstream flakes that use dots' home
 # modules without the host constructors. dots cannot see such consumers, so these
-# reproduce how one does it: the area modules (`homeModules.*`) as a real
+# reproduce how one does it: the features (`features.home.*`) as a real
 # downstream flake uses them, and single modules imported by path. (Until
 # 2026-11-22 two more checks rebuilt that flake's older shape, a vscode module of
 # its own built from dots' feature files by path; it moved to `homeModules` on
@@ -34,7 +34,7 @@
 
   check = name: modules:
     pkgs.writeText name (builtins.unsafeDiscardStringContext (consumer modules));
-  # The newer shape: dots' area modules (homeModules.shell/nvim/vscode), VS Code
+  # Three features (shell, nvim, vscode), VS Code
   # with a few profiles, on a nixpkgs without the nix-vscode-extensions overlay
   # (the vscode module brings its own). Asserts that a profile set without
   # Erlang doesn't get Erlang on VS Code's PATH.
@@ -46,14 +46,11 @@
       };
       modules = [
         base
-        dots.homeModules.shell
-        dots.homeModules.nvim
-        dots.homeModules.vscode
+        dots.features.home.shell
+        dots.features.home.nvim
+        dots.features.home.vscode
         {
-          dots.vscode = {
-            enable = true;
-            profiles = ["java" "python" "rocq" "haskell"];
-          };
+          dots.vscode.profiles = ["java" "python" "rocq" "haskell"];
         }
       ];
     };
@@ -79,20 +76,17 @@
       hm.activationPackage.drvPath;
 
   # The globalprotect module imported by path on its own, as a second user would
-  # (it is self-contained, so nothing else of dots' needs to come with it). Enabled
-  # with a portal it evaluates; enabled without one it must be refused. It must
+  # (it is self-contained, so nothing else of dots' needs to come with it). With
+  # a portal it evaluates; without one it must be refused. It must
   # also register the handler for the sign-in's `globalprotectcallback:` link, or
   # the browser's final page does nothing.
   globalprotectModule = "${dots}/features/globalprotect/_home.nix";
   globalprotectConsumer = let
-    noPortalEvaluates = (builtins.tryEval (consumer [globalprotectModule {dots.globalprotect.enable = true;}])).success;
+    noPortalEvaluates = (builtins.tryEval (consumer [globalprotectModule])).success;
     modules = [
       globalprotectModule
       {
-        dots.globalprotect = {
-          enable = true;
-          portal = "vpn.example.com";
-        };
+        dots.globalprotect.portal = "vpn.example.com";
       }
     ];
     gpConfig = (consumerConfig modules).config;
@@ -102,7 +96,7 @@
     menu = gpConfig.dots.services.globalprotect;
   in
     assert inputs.nixpkgs.lib.assertMsg (!noPortalEvaluates)
-    "consumer-globalprotect: enabling dots.globalprotect without a portal evaluated";
+    "consumer-globalprotect: dots.globalprotect without a portal evaluated";
     assert inputs.nixpkgs.lib.assertMsg (callback.mimeType == ["x-scheme-handler/globalprotectcallback"])
     "consumer-globalprotect: the callback desktop entry does not handle globalprotectcallback:";
     assert inputs.nixpkgs.lib.assertMsg (inputs.nixpkgs.lib.hasSuffix "/bin/gpclient launch-gui %u" callback.exec)
@@ -116,35 +110,30 @@
       check "consumer-globalprotect-evaluates" modules;
 
   # The dictation module imported by path on its own (it needs only home-manager's
-  # own niri module). Enabled, it must configure voxtype for Parakeet with its own
+  # own niri module). It must configure voxtype for Parakeet with its own
   # hotkey off (voxtype's default is on, and would grab every keyboard), let a
   # host replace any default, run the daemon as a user unit and add the niri bind
-  # file; disabled, it must add nothing.
+  # file.
   dictationModule = "${dots}/features/dictation/_home";
   dictationConsumer = let
     lib = inputs.nixpkgs.lib;
-    on = (consumerConfig [dictationModule {dots.dictation.enable = true;}]).config;
+    on = (consumerConfig [dictationModule]).config;
     custom =
       (consumerConfig [
         dictationModule
         {
           dots.dictation = {
-            enable = true;
             model = "v2";
             keyboardLayout = "us";
             settings.output.mode = "clipboard";
           };
         }
       ]).config;
-    off = (consumerConfig [dictationModule]).config;
     quiet =
       (consumerConfig [
         dictationModule
         {
-          dots.dictation = {
-            enable = true;
-            notifyOnFallback = false;
-          };
+          dots.dictation.notifyOnFallback = false;
         }
       ]).config;
     settings = on.dots.dictation.settings;
@@ -171,8 +160,6 @@
     "consumer-dictation: no config file is installed";
     assert lib.assertMsg (lib.hasInfix "dictation-binds.kdl" on.wayland.windowManager.niri.extraConfig)
     "consumer-dictation: niri does not include the bind file";
-    assert lib.assertMsg (!(off.systemd.user.services ? voxtype) && !(off.systemd.user.services ? voxtype-fallback-notice) && !(off.xdg.configFile ? "voxtype/config.toml") && !(lib.hasInfix "dictation" off.wayland.windowManager.niri.extraConfig))
-    "consumer-dictation: the disabled module still adds a unit, a config file or a niri include";
     # The fallback notice: on by default; not created when there is no fallback
     # (output.mode is not "type") or when switched off.
     assert lib.assertMsg (on.systemd.user.services ? voxtype-fallback-notice)
@@ -181,7 +168,7 @@
     "consumer-dictation: a fallback notice service exists although output.mode is \"clipboard\" (there is no fallback)";
     assert lib.assertMsg (!(quiet.systemd.user.services ? voxtype-fallback-notice))
     "consumer-dictation: dots.dictation.notifyOnFallback = false still creates the service";
-      check "consumer-dictation-evaluates" [dictationModule {dots.dictation.enable = true;}];
+      check "consumer-dictation-evaluates" [dictationModule];
 
   # The fallback notice reacts to two lines in voxtype's log (log-lines.nix). Fail
   # if the voxtype in use no longer contains them in its source, as a nixpkgs update
@@ -189,7 +176,7 @@
   dictationLogLines = let
     lib = inputs.nixpkgs.lib;
     lines = import "${dots}/features/dictation/_home/log-lines.nix";
-    src = (consumerConfig [dictationModule {dots.dictation.enable = true;}]).config.dots.dictation.package.src;
+    src = (consumerConfig [dictationModule]).config.dots.dictation.package.src;
   in
     pkgs.runCommand "consumer-dictation-log-lines" {} ''
       ${lib.concatMapStringsSep "\n" (l: ''
@@ -199,37 +186,32 @@
       touch $out
     '';
 
-  # The flameshot module imported by path on its own. Enabled, it must run the
+  # The flameshot module imported by path on its own. It must run the
   # daemon as a user unit (a short-lived `flameshot gui` would take the pins and
   # the clipboard with it when it exits), write the config with the tray icon off,
   # and add one niri file: Flameshot on Print, niri's own selector on Shift+Print,
   # and a rule that floats pins (title fixed in Flameshot's source). A host can
-  # move the keys and replace any default; disabled (it is on by default), the module adds nothing.
+  # move the keys and replace any default.
   flameshotModule = "${dots}/features/flameshot/_home";
   flameshotConsumer = let
     lib = inputs.nixpkgs.lib;
-    on = (consumerConfig [flameshotModule {dots.flameshot.enable = true;}]).config;
+    on = (consumerConfig [flameshotModule]).config;
     custom =
       (consumerConfig [
         flameshotModule
         {
           dots.flameshot = {
-            enable = true;
             bind = "Mod+Shift+S";
             niriBind = null;
             settings.General.disabledTrayIcon = false;
           };
         }
       ]).config;
-    off = (consumerConfig [flameshotModule {dots.flameshot.enable = false;}]).config;
-    # The default is on: importing the module is enough (a host that does not want it says so).
-    byDefault = (consumerConfig [flameshotModule]).config;
     # Two outputs: the wlr Screenshot portal and the per-output wrapper on Print.
     multiModules = [
       flameshotModule
       {
         dots.flameshot = {
-          enable = true;
           wlrScreenshotPortal = true;
           pointerOutput = true;
         };
@@ -242,7 +224,6 @@
       flameshotModule
       {
         dots.flameshot = {
-          enable = true;
           boundingBoxCrop = true;
           singleOutputOnly = true;
         };
@@ -256,7 +237,6 @@
         flameshotModule
         {
           dots.flameshot = {
-            enable = true;
             singleOutputOnly = true;
           };
         }
@@ -267,7 +247,6 @@
         flameshotModule
         {
           dots.flameshot = {
-            enable = true;
             singleOutputOnly = true;
             pointerOutput = true;
           };
@@ -280,7 +259,6 @@
         flameshotModule
         {
           dots.flameshot = {
-            enable = true;
             screenOrder = ["HDMI-A-1" "DP-1"];
           };
         }
@@ -290,7 +268,6 @@
       flameshotModule
       {
         dots.flameshot = {
-          enable = true;
           wlrScreenshotPortal = true;
           boundingBoxCrop = true;
         };
@@ -312,8 +289,6 @@
   in
     assert lib.assertMsg (lib.hasSuffix "/bin/flameshot" (lib.head (lib.toList on.systemd.user.services.flameshot.Service.ExecStart)))
     "consumer-flameshot: the unit does not run the flameshot daemon";
-    assert lib.assertMsg (byDefault.systemd.user.services ? flameshot && byDefault.dots.flameshot.enable)
-    "consumer-flameshot: importing the module alone does not turn Flameshot on (the default is on)";
     assert lib.assertMsg (lib.hasInfix "disabledTrayIcon=true" (iniFile on) && lib.hasInfix "showStartupLaunchMessage=false" (iniFile on) && lib.hasInfix "showAbortNotification=false" (iniFile on))
     "consumer-flameshot: the daemon would show a tray icon, or a startup or abort notification";
     assert lib.assertMsg (lib.hasInfix "Screenshots" (iniFile on) && lib.hasInfix "saveAfterCopy=true" (iniFile on))
@@ -328,8 +303,6 @@
     "consumer-flameshot: pinned screenshots are not set to float";
     assert lib.assertMsg (lib.hasInfix "Mod+Shift+S repeat=false" (niriFile custom) && !(lib.hasInfix "{ screenshot; }" (niriFile custom)))
     "consumer-flameshot: bind/niriBind did not move or drop the keys";
-    assert lib.assertMsg (!(off.systemd.user.services ? flameshot) && !(off.xdg.configFile ? "flameshot/flameshot.ini") && !(lib.hasInfix "flameshot" off.wayland.windowManager.niri.extraConfig))
-    "consumer-flameshot: the disabled module still adds a unit, a config file or a niri include";
     assert lib.assertMsg (!(on.systemd.user.services ? xdg-desktop-portal-wlr) && !(on.xdg.portal.config ? niri))
     "consumer-flameshot: the wlr portal is added although wlrScreenshotPortal is off";
     assert lib.assertMsg (lib.hasInfix "/bin/flameshot\" \"gui\"" (niriFile on) && !(lib.hasInfix "flameshot-screen" (niriFile on)))
@@ -363,7 +336,7 @@
     assert lib.assertMsg (!(builtins.tryEval conflict.home.username).success)
     "consumer-flameshot: singleOutputOnly together with pointerOutput or wlrScreenshotPortal is not refused";
       pkgs.writeText "consumer-flameshot-evaluates" (builtins.unsafeDiscardStringContext (
-        consumer [flameshotModule {dots.flameshot.enable = true;}] + consumer multiModules + consumer laptopModules + consumer bothModules
+        consumer [flameshotModule] + consumer multiModules + consumer laptopModules + consumer bothModules
       ));
 
   # Continuous dictation (the session half of the same module). The supervisor learns that
@@ -374,7 +347,7 @@
   # (tiny) build that greps it.
   dictationSessionConsumer = let
     lib = inputs.nixpkgs.lib;
-    mk = extra: (consumerConfig [dictationModule {dots.dictation.enable = true;} extra]).config;
+    mk = extra: (consumerConfig [dictationModule extra]).config;
     on = mk {};
     noSession = mk {dots.dictation.session.enable = false;};
     noSeparator = mk {dots.dictation.separator = null;};
@@ -443,35 +416,29 @@
   # The DMS bar indicator for dictation (features/dank/_home/dictation-status.nix) next
   # to the dictation module, with the DMS plugin options stood in for by a bare
   # attribute set (the real ones come from DMS's own home-manager module, which this
-  # does not load). Enabled, the plugin must be installed and told to follow voxtype's
-  # status with the very binary the daemon runs; disabled, it must not exist at all, so
+  # does not load). There, the plugin must be installed and told to follow voxtype's
+  # status with the very binary the daemon runs; without the dictation module it must not exist at all, so
   # a host without dictation gets no plugin. The shared settings.json must also place
   # the widget in a bar, or the plugin would be installed and never drawn.
   dictationWidgetConsumer = let
     lib = inputs.nixpkgs.lib;
-    # Also the DMS area's own switch, which features/dank/_home/default.nix declares and
-    # this file, imported alone, does not.
     dmsStub = {lib, ...}: {
       options.programs.dank-material-shell.plugins = lib.mkOption {
         type = lib.types.attrsOf lib.types.anything;
         default = {};
       };
-      options.dots.dank.enable = lib.mkEnableOption "DMS" // {default = true;};
     };
     widgetModule = "${dots}/features/dank/_home/dictation-status.nix";
-    modulesOn = [dictationModule widgetModule dmsStub {dots.dictation.enable = true;}];
+    modulesOn = [dictationModule widgetModule dmsStub];
     on = (consumerConfig modulesOn).config;
-    off = (consumerConfig [dictationModule widgetModule dmsStub]).config;
+    off = (consumerConfig [widgetModule dmsStub]).config;
     custom =
       (consumerConfig [
         dictationModule
         widgetModule
         dmsStub
         {
-          dots.dictation = {
-            enable = true;
-            settings.audio.max_duration_secs = 90;
-          };
+          dots.dictation.settings.audio.max_duration_secs = 90;
         }
       ]).config;
     customPlugin = custom.programs.dank-material-shell.plugins.dictationStatus;
@@ -485,13 +452,13 @@
     inABar = lib.any (bar: lib.any (w: widgetId w == "dictationStatus") (bar.leftWidgets ++ bar.centerWidgets ++ bar.rightWidgets)) settingsJson.barConfigs;
   in
     assert lib.assertMsg (plugin.enable)
-    "consumer-dictation-widget: the plugin is not enabled with dictation";
+    "consumer-dictation-widget: the plugin is not enabled beside dictation";
     assert lib.assertMsg (plugin.settings.statusCommand == ["${on.dots.dictation.package}/bin/voxtype" "status" "--follow" "--format" "json"])
     "consumer-dictation-widget: the plugin does not follow `voxtype status` of the package the daemon runs (${builtins.toJSON plugin.settings.statusCommand})";
     assert lib.assertMsg (manifest.id == "dictationStatus" && builtins.pathExists "${plugin.src}/${manifest.component}")
     "consumer-dictation-widget: the plugin's manifest does not name its id or an existing component";
     assert lib.assertMsg (!(off.programs.dank-material-shell.plugins ? dictationStatus))
-    "consumer-dictation-widget: the plugin is installed although dictation is off";
+    "consumer-dictation-widget: the plugin is installed although dictation is not imported";
     assert lib.assertMsg inABar
     "consumer-dictation-widget: no bar in settings.json lists the dictationStatus widget";
     assert lib.assertMsg (plugin.settings.maxDurationSecs == 180)
@@ -500,12 +467,10 @@
     "consumer-dictation-widget: a host's audio.max_duration_secs does not reach the widget, or disagrees with the daemon's config";
       check "consumer-dictation-widget-evaluates" modulesOn;
 
-  # The repos module through its export, `homeModules.repos`, as a second user's
-  # flake imports it: the CLI alone, with nothing of DankMaterialShell (the bar
-  # menu over it is in `default` only). Enabled it installs `repos`, built from
+  # The `repos` feature as a second user's flake imports it: the CLI alone, with
+  # nothing of DankMaterialShell (the bar menu over it is dank's). It installs `repos`, built from
   # the options: the same derivation package.nix gives for the same arguments,
-  # so each option reaches the script, and a different one does not. Disabled
-  # (it is opt-in) it adds nothing. The export declares no option but its own,
+  # so each option reaches the script, and a different one does not. The feature declares no option but its own,
   # so the menu's wiring did not come with it.
   reposConsumer = let
     lib = inputs.nixpkgs.lib;
@@ -520,21 +485,19 @@
     };
     on =
       (consumerConfig [
-        dots.homeModules.repos
+        dots.features.home.repos
         {
           dots.repos = {
-            enable = true;
             owners = args.owners;
             exclude = args.exclude;
             integrationBranch = args.integration;
           };
         }
       ]).config;
-    off = (consumerConfig [dots.homeModules.repos]).config;
     has = name: c: lib.any (p: lib.getName p == name) c.home.packages;
   in
-    assert lib.assertMsg (has "repos" on && !(has "repos" off))
-    "consumer-repos: `repos` is installed when, and only when, dots.repos.enable is set";
+    assert lib.assertMsg (has "repos" on)
+    "consumer-repos: `repos` is not installed";
     assert lib.assertMsg (on.dots.repos.root == root)
     "consumer-repos: the root does not default to ~/Documents/git (${on.dots.repos.root})";
     assert lib.assertMsg (on.dots.repos.package.drvPath == (package ({inherit pkgs root;} // args)).drvPath)
@@ -542,26 +505,23 @@
     assert lib.assertMsg (on.dots.repos.package.drvPath != (package ({inherit pkgs root;} // args // {owners = ["you"];})).drvPath)
     "consumer-repos: a different owner built the same package, so the options do not reach the script";
     assert lib.assertMsg (lib.attrNames on.dots == ["repos"])
-    "consumer-repos: the export declares options besides dots.repos (${toString (lib.attrNames on.dots)})";
-      check "consumer-repos-evaluates" [dots.homeModules.repos {dots.repos.enable = true;}];
+    "consumer-repos: the feature declares options besides dots.repos (${toString (lib.attrNames on.dots)})";
+      check "consumer-repos-evaluates" [dots.features.home.repos];
 
-  # The appvol module through its export, `homeModules.appvol`, as a second
-  # user's flake imports it: the command alone. Enabled it installs `appvol`,
-  # built for the consumer's own nixpkgs; disabled (it is opt-in) it adds
-  # nothing. The export declares no option but its own.
+  # The `appvol` feature as a second user's flake would import it: the command
+  # alone, built for the consumer's own nixpkgs. The feature declares no option but its own.
   appvolConsumer = let
     lib = inputs.nixpkgs.lib;
-    on = (consumerConfig [dots.homeModules.appvol {dots.appvol.enable = true;}]).config;
-    off = (consumerConfig [dots.homeModules.appvol]).config;
+    on = (consumerConfig [dots.features.home.appvol]).config;
     has = c: lib.any (p: lib.getName p == "appvol") c.home.packages;
   in
-    assert lib.assertMsg (has on && !(has off))
-    "consumer-appvol: `appvol` is installed when, and only when, dots.appvol.enable is set";
+    assert lib.assertMsg (has on)
+    "consumer-appvol: `appvol` is not installed";
     assert lib.assertMsg (on.dots.appvol.package.drvPath == (import "${dots}/features/appvol/_package.nix" {inherit pkgs;}).drvPath)
     "consumer-appvol: the package is not _package.nix built for the consumer's nixpkgs";
     assert lib.assertMsg (lib.attrNames on.dots == ["appvol"])
-    "consumer-appvol: the export declares options besides dots.appvol (${toString (lib.attrNames on.dots)})";
-      check "consumer-appvol-evaluates" [dots.homeModules.appvol {dots.appvol.enable = true;}];
+    "consumer-appvol: the feature declares options besides dots.appvol (${toString (lib.attrNames on.dots)})";
+      check "consumer-appvol-evaluates" [dots.features.home.appvol];
 
   # The services module imported by path on its own (it declares dots.services
   # itself): what the `services` command is given from the entries. Ids default to
@@ -729,19 +689,18 @@ in {
   consumer-dictation-widget = dictationWidgetConsumer;
   # The flameshot module alone, by path.
   consumer-flameshot = flameshotConsumer;
-  # The repos module through its export, as a second user's flake imports it.
+  # The repos feature, as a second user's flake imports it.
   consumer-repos = reposConsumer;
-  # The appvol module through its export, likewise.
+  # The appvol feature, likewise.
   consumer-appvol = appvolConsumer;
   # The services module alone, by path.
   consumer-services = servicesConsumer;
-  # The area modules with dots.vscode, as a second user's flake uses them.
+  # Three features together, as a second user's flake uses them.
   consumer-modules = pkgs.writeText "consumer-modules-evaluates" (builtins.unsafeDiscardStringContext modulesConsumer);
-  # The area modules without nvim. Nothing here may rely on the nvim module
+  # Two of them without nvim. Nothing here may rely on the nvim module
   # happening to declare an option that others read.
   consumer-no-nvim = check "consumer-no-nvim-evaluates" [
-    dots.homeModules.shell
-    dots.homeModules.vscode
-    {dots.vscode.enable = true;}
+    dots.features.home.shell
+    dots.features.home.vscode
   ];
 }

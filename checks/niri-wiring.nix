@@ -21,7 +21,7 @@
           home.homeDirectory = "/home/consumer";
           home.stateVersion = "25.11";
         }
-        dots.homeModules.default
+        dots.features.home.niri
         extra
       ];
     };
