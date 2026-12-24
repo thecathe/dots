@@ -6,16 +6,18 @@
 #
 # Not here, being separate choices a gaming machine may or may not make: the kernel
 # (`boot.kernelPackages`), PipeWire's latency, and the GPU driver.
-{
+#
+# A function of the flake's inputs that returns the module: profiles.nix imports it
+# with them, so nix-gaming's packages come from dots' own `nix-gaming` input.
+{inputs}: {
   config,
   lib,
   pkgs,
-  dotsInputs,
   ...
 }: let
   inherit (lib) mkDefault;
   user = config.dots.user.name;
-  nixGamingPkgs = dotsInputs.nix-gaming.packages.${pkgs.stdenv.hostPlatform.system};
+  nixGamingPkgs = inputs.nix-gaming.packages.${pkgs.stdenv.hostPlatform.system};
 
   # Lutris without gnome-desktop. nixpkgs puts gnome-desktop's GnomeDesktop-3.0
   # typelib on Lutris's GI path, and Lutris's display code (lutris/util/display.py)
