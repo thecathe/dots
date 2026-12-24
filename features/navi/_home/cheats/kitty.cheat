@@ -3,7 +3,7 @@
 ; Each entry reads `[key] what it does`, then a command that does the same thing, so choosing one
 ; and pressing Enter runs it on the pane you are in (it needs kitty's remote control, which
 ; kitty.nix turns on). `[unbound]` means kitty can do it but no key is set yet; bind one in
-; modules/home/shell/kitty.nix if you reach for it often.
+; features/shell/_home/kitty.nix if you reach for it often.
 ;
 ; `alt+w` (panes, like vim's ctrl+w) and `alt+g` (tabs, like vim's g) are prefixes: press the
 ; prefix, let go, then press the second key within 2 seconds (`map_timeout` in kitty.nix).

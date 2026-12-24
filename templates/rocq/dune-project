@@ -45,7 +45,7 @@
   (ocaml-lsp-server (and :with-dev-setup (>= 1.18)))
   ; Pinned exactly: the vsrocq VS Code extension and this opam package are
   ; released independently, and a version mismatch can break LSP init. Must
-  ; match modules/home/vscode/features/vsrocq.nix's pinned extension version.
+  ; match features/vscode/_home/features/vsrocq.nix's pinned extension version.
   (vsrocq-language-server (and :with-dev-setup (= 2.4.3)))
   ; ocamlformat version must exactly match the `version` key in .ocamlformat.
   (ocamlformat      (and :with-dev-setup (= 0.26.2)))))

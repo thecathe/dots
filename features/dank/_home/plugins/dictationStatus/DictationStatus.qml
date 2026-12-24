@@ -20,7 +20,7 @@ PluginComponent {
     id: root
 
     // The command (an argv array) from this plugin's settings, set by
-    // modules/home/dictation/default.nix. Kept as text: DMS re-reads the settings as
+    // features/dictation/_home/default.nix. Kept as text: DMS re-reads the settings as
     // a fresh array now and then, which must not look like a change of command.
     readonly property string commandKey: JSON.stringify(pluginData.statusCommand || [])
 

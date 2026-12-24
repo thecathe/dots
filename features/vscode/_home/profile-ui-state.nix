@@ -1,7 +1,7 @@
 # Standalone home-manager module: make UI layout persist for declared VSCode
 # profiles. Safe to import on its own, e.g. from another flake:
 #
-#   imports = ["${inputs.dots}/modules/home/vscode/profile-ui-state.nix"];
+#   imports = ["${inputs.dots}/features/vscode/_home/profile-ui-state.nix"];
 #
 # It reads the profile names from `programs.vscode.profiles`, so it works with
 # whatever profiles the importing config declares, however they are built.

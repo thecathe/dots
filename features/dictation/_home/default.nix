@@ -107,7 +107,7 @@
       (bindLine session.commitBind "Dictation: type what I have said, keep listening" [ctlBin "commit"])
     ];
   bindsFile = pkgs.writeText "dictation-binds.kdl" ''
-    // Voice dictation (modules/home/dictation). Start/stop dictating into the
+    // Voice dictation (features/dictation/_home). Start/stop dictating into the
     // focused window.
     binds {
     ${lib.concatMapStringsSep "\n" (l: "    " + l) binds}

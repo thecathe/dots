@@ -23,10 +23,16 @@
 ## structure
 
 - `./bin/` -> scripts
-- `./lib/` -> `mkNixos` / `mkHome`, the host constructors (exported as `lib`), and `options-doc.nix`, the options reference generator
-- `./modules/home/` -> home-manager modules (exported as `homeModules.default`)
-- `./modules/nixos/` -> NixOS modules (exported as `nixosModules.default`)
-- `./modules/shared/` -> lists both sides use (fonts, the unfree allow-list)
+- `./features/` -> one directory per feature (git, shell, dank, vscode, ...), each holding its NixOS and home-manager
+  modules together: `features/<name>/<name>.nix` is a flake-parts module, found by import-tree, that publishes them under
+  `flake.modules.nixos.<name>` / `flake.modules.homeManager.<name>`; the modules themselves, and anything else that is not
+  a flake-parts module, sit beside it under a name starting `_`. `features/flake/` holds the flake's own outputs: the
+  module sets hosts import (`homeModules.*`, `nixosModules.default`, built from `flake.modules`), the tools, the checks
+  and the templates
+- `./lib/` -> `mkNixos` / `mkHome`, the host constructors (exported as `lib`), the unfree allow-list, and
+  `options-doc.nix`, the options reference generator
+- `./modules/home/` -> only the files edited in place through the checkout (`dots.checkout`): DMS's settings and the
+  tracked zsh alias and directory files
 - `./.github/` -> the Action that publishes the options reference (workflow and script)
 - `./checks/` -> stand-ins for the flakes that consume dots, and the behaviour tests of the scripts (see "checks" below)
 - `./tools/` -> `check`, run by the flakes that consume dots (`nix run github:thecathe/dots#check`), and `check-each`, which runs this repository's own checks (`nix run .#check-each`)

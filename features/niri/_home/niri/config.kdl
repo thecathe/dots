@@ -426,7 +426,7 @@ binds {
     // keeps working if the bar layout changes again later.
     Mod+Y hotkey-overlay-title="Browse Wallpapers: DankMaterialShell" { spawn "dms" "ipc" "call" "dash" "toggle" "wallpaper"; }
     // Curated menu of utilities (colour picker, notepad, clipboard, USB, ...): a local DMS
-    // plugin, entries in modules/home/dank/curated-menu.nix. j/k + Enter, or each entry's key.
+    // plugin, entries in features/dank/_home/curated-menu.nix. j/k + Enter, or each entry's key.
     Mod+A hotkey-overlay-title="Utilities Menu: DankMaterialShell" { spawn "dms" "ipc" "call" "curatedMenu" "toggle"; }
     Super+Alt+L hotkey-overlay-title="Lock the Screen: swaylock" { spawn "swaylock"; }
     // "Away" lock: same swaylock, but holds a logind inhibitor (sleep + lid switch) for as long as
@@ -699,7 +699,7 @@ binds {
     // Mod+Shift+Space { switch-layout "prev"; }
 
     // niri's own screenshot UI. On a host with dots.flameshot enabled, Print is
-    // Flameshot's instead (modules/home/flameshot adds that bind in an included
+    // Flameshot's instead (features/flameshot/_home adds that bind in an included
     // file, which replaces this one) and niri's selector moves to Shift+Print.
     Print { screenshot; }
     Ctrl+Print { screenshot-screen; }
@@ -749,7 +749,7 @@ binds {
     }
 
     // Save the current clipboard image to ~/Pictures/Saved, timestamped. Like
-    // Super+Alt+D above, this is DMS-specific (clipsave, modules/home/dank/dms.nix)
+    // Super+Alt+D above, this is DMS-specific (clipsave, features/dank/_home/dms.nix)
     // but lives in this shared file rather than being contributed per-module: niri
     // only allows a single top-level binds{} node (confirmed via `niri validate` -
     // a second binds{} block from another module errors with "duplicate node

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # dots-snapshot DIR: a flake ref for the dots checkout DIR, at a commit of its current tracked state.
-# Used by the `rebuild` alias (modules/home/rebuild, where the reasoning is) and by `check` (tools/check).
+# Used by the `rebuild` alias (features/rebuild/_home, where the reasoning is) and by `check` (tools/check).
 #
 # `git stash create` sometimes exits 1 with nothing on stdout or stderr: the first call after a tracked file's
 # timestamp or inode changed without its content changing (an editor or DMS saving a file, a touch), and the next

@@ -9,12 +9,12 @@ import qs.Widgets
 // Bar pill + popout listing every git repository under dots.repos.root.
 // Nothing runs while the popout is closed and the pointer is elsewhere: opening
 // it, or resting the pointer on the pill (which then shows an overview, see
-// below), runs the status command once (`repos --json`, modules/home/repos/repos.sh), whose JSON gives each
+// below), runs the status command once (`repos --json`, features/repos/_home/repos.sh), whose JSON gives each
 // repository's branch, how far it is ahead of and behind its upstream, its
 // changed paths, an operation in progress, its local branches (merged into the
 // integration branch or not) and its worktrees. A row opens to those and to
 // the actions. Every command is an argv from the plugin settings
-// (modules/home/dank/repos-menu.nix) that this file appends arguments to.
+// (features/dank/_home/repos-menu.nix) that this file appends arguments to.
 PluginComponent {
     id: root
 

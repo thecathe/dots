@@ -212,7 +212,7 @@
     ''${cfg.niriBind} hotkey-overlay-title="Screenshot: niri's own selector" { screenshot; }'';
 
   niriFile = pkgs.writeText "flameshot.kdl" ''
-    // Screenshots with Flameshot (modules/home/flameshot).
+    // Screenshots with Flameshot (features/flameshot/_home).
     binds {
         ${lib.concatStringsSep "\n    " bindLines}
     }

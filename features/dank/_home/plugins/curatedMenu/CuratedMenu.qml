@@ -16,7 +16,7 @@ PluginComponent {
 
     // [{ key, label, icon, and one of: command: [argv...] | entries: [...] |
     // generator: [argv...] }], from this plugin's settings (written by
-    // modules/home/dank/curated-menu.nix, which checks the static entries).
+    // features/dank/_home/curated-menu.nix, which checks the static entries).
     readonly property var entries: pluginData.entries || []
 
     // Open submenus, innermost last: [{ title, entries }]. Empty at the top.

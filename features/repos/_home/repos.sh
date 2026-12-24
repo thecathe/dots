@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # repos: every git repository under one directory, at a glance, and the few
 # safe things one does to them from a menu. Written for the DMS bar widget
-# (modules/home/dank/plugins/dotsRepos), which runs `repos --json` when its
+# (features/dank/_home/plugins/dotsRepos), which runs `repos --json` when its
 # popout opens; the table form is for a terminal.
 #
 #   repos                        one line per repository

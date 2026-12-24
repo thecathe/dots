@@ -13,13 +13,13 @@ and needs nothing else running.
 ## How it fits together
 
 ```
-niri: Mod+A  ->  dms ipc call curatedMenu toggle            (modules/home/wm/niri/config.kdl)
+niri: Mod+A  ->  dms ipc call curatedMenu toggle            (features/niri/_home/niri/config.kdl)
                      |
 DMS loads the plugin from ~/.config/DankMaterialShell/plugins/curatedMenu
                      |                                        (this folder, installed by curated-menu.nix)
 CuratedMenu.qml reads its entries from plugin_settings.json (pluginData.entries)
                      ^
-modules/home/dank/curated-menu.nix: option dots.dank.curatedMenu.entries -> plugin settings
+features/dank/_home/curated-menu.nix: option dots.dank.curatedMenu.entries -> plugin settings
 ```
 
 | File | What it is |

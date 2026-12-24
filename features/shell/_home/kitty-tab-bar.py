@@ -1,5 +1,5 @@
 # A persistent status marker for kitty's tab titles, used as `{custom}` in tab_title_template
-# (modules/home/shell/kitty.nix). kitty calls draw_title(data) for every tab title and puts the result in.
+# (features/shell/_home/kitty.nix). kitty calls draw_title(data) for every tab title and puts the result in.
 #
 # kitty's own {tab.program_status} cannot do this. It draws nothing for `idle`, and it drops a `done` record as
 # soon as the window is focused or a key is pressed, after which a coding agent that has finished and waits for

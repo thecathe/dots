@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # services: the dots.services entries of this machine (Immich, Tailscale, a game
 # server, a VPN, ...) at a glance, switched on and off by hand, with the extra
-# actions the DMS services menu offers. The menu (modules/home/dank, plugins/
+# actions the DMS services menu offers. The menu (features/dank/_home, plugins/
 # dotsServices) shows the same entries; this is the same thing for a terminal.
 #
 #   services [list]                  one line per service: id, short name, state, detail, label

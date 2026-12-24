@@ -8,7 +8,7 @@ vim.lsp.config("nixd", {
 				-- Lets nixd evaluate nixpkgs for accurate package completions
 				expr = '@@NIXPKGS_EXPR@@',
 			},
-			-- NixOS / home-manager option completion; filled in from dots.nixd (modules/home/nixd.nix)
+			-- NixOS / home-manager option completion; filled in from dots.nixd (features/nixd/_home.nix)
 			options = @@OPTIONS@@,
 		},
 	},

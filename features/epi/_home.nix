@@ -77,7 +77,7 @@
   '';
   anyKey = webKey || webQuit;
   bindsFile = builtins.toFile "epi-binds.kdl" ''
-    // The epi note window (modules/home/epi).
+    // The epi note window (features/epi/_home.nix).
     binds {
     ${webBind}${webQuitBind}}
   '';
