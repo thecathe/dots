@@ -66,16 +66,9 @@
 # A host that cannot use the wlr portal (the work laptop: Ubuntu's portal
 # frontend reads only /usr/share/xdg-desktop-portal/portals, so a portal added to
 # home-manager's profile is never seen) still captures through niri's own portal
-# handler, which has two limits, each answered by an option:
-#   - It refuses more than one output (above). `singleOutputOnly` puts a wrapper
-#     on Print that runs Flameshot only while exactly one output is on, and niri's
-#     own selector otherwise, instead of a capture that fails after 30 seconds.
-#   - With one output on, the picture is that output alone, but Flameshot 14
-#     expects it to start at the layout's (0, 0) (`cropToMonitor`, above), and
-#     niri keeps an output where it was put: a laptop panel at x=1920 gives a
-#     cut and stretched strip. `boundingBoxCrop` builds Flameshot with a patch that
-#     takes the picture to start at the leftmost output instead, on Wayland.
-#     Flameshot 15 does this itself, so there the patch changes nothing.
+# handler, which refuses more than one output (above). `singleOutputOnly` puts a
+# wrapper on Print that runs Flameshot only while exactly one output is on, and
+# niri's own selector otherwise, instead of a capture that fails after 30 seconds.
 #
 # Known rough edges (worked out from Flameshot's source and niri's documented
 # behaviour, not yet seen on a real desktop; see the devlog entry
@@ -102,16 +95,7 @@
   iniFormat = pkgs.formats.ini {};
   configFile = iniFormat.generate "flameshot.ini" cfg.settings;
 
-  # The package that runs: `cfg.package`, or with `boundingBoxCrop` the same
-  # built with bounding-box-crop.patch (src/utils/screengrabber.cpp, Flameshot 14;
-  # it has no cached build, so the host compiles it once per version).
-  package =
-    if cfg.boundingBoxCrop
-    then
-      cfg.package.overrideAttrs (old: {
-        patches = (old.patches or []) ++ [./bounding-box-crop.patch];
-      })
-    else cfg.package;
+  package = cfg.package;
 
   flameshot = "${package}/bin/flameshot";
 
@@ -202,6 +186,10 @@
     }
   '';
 in {
+  imports = [
+    (lib.mkRemovedOptionModule ["dots" "flameshot" "boundingBoxCrop"] "Flameshot 15 measures from the leftmost output itself, so the patch is not needed; remove the line.")
+  ];
+
   options.dots.flameshot = {
     package = lib.mkPackageOption pkgs "flameshot" {};
 
@@ -256,21 +244,6 @@ in {
         capture that fails after 30 seconds. Not for use with
         `wlrScreenshotPortal` or `pointerOutput`, which are the answers for more
         than one output.
-      '';
-    };
-
-    boundingBoxCrop = lib.mkOption {
-      type = lib.types.bool;
-      default = false;
-      description = ''
-        Build Flameshot with a patch to its crop (`cropToMonitor`): on Wayland
-        the portal's picture is taken to start at the leftmost output that is
-        on, not at the layout's (0, 0). Needed on a host where niri leaves the
-        only output that is on away from the origin (a laptop panel at x=1920
-        whose external monitor is unplugged): without it the capture is a cut,
-        stretched strip. The patched package is not in any binary cache, so the
-        host compiles it. Only Flameshot 14 needs it: 15 measures from the
-        leftmost output itself, and turning this on then only rebuilds the package.
       '';
     };
 
