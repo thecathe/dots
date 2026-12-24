@@ -9,18 +9,17 @@
 }: {
   # options.myConfig.onto-nvimPlugin.enable = lib.mkEnableOption "onto nvim plugin";
 
-  # Every area of this set has a `dots.<area>.enable` switch: turn one off to leave that
-  # area out (a laptop without the desktop shell, say). Most are on by default. Off by
-  # default are the areas that are personal or reach beyond the machine (obsidian)
-  # and those that were always opt-in (vscode, dictation, globalprotect,
-  # repos, group, rebuild, epi, appvol), each with its own `enable`, and
-  # this set turns vscode on. flameshot is on by default. The `services` command is on
-  # wherever there is a dots.services entry (dots.servicesCli.enable).
+  # Every area of the `default` set has a `dots.<area>.enable` switch: turn one off to leave
+  # that area out (a laptop without the desktop shell, say). Most are on by default. Off by
+  # default are the areas that are personal or reach beyond the machine (obsidian) and those
+  # that were always opt-in (vscode, which that set turns on, see
+  # features/flake/module-sets.nix; dictation, globalprotect, repos, group, rebuild, epi,
+  # appvol), each with its own `enable`. flameshot is on by default. The `services` command
+  # is on wherever there is a dots.services entry (dots.servicesCli.enable).
   options.dots.packages.enable = lib.mkEnableOption "dots' general-purpose package list (the tools in home.packages below)" // {default = true;};
 
   config = {
     dots.user.name = lib.mkDefault config.home.username;
-    dots.vscode.enable = lib.mkDefault true;
 
     # dots.services CLIs (features/services/_shared.nix), then the rest.
     home.packages =

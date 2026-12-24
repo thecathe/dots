@@ -16,6 +16,7 @@
 {
   config,
   inputs,
+  lib,
   ...
 }: let
   home = config.flake.modules.homeManager;
@@ -102,7 +103,9 @@ in {
           inputs.danksearch.homeModules.default
           inputs.dcal.homeModules.default
         ]
-        ++ map (area: home.${area}) homeAreas;
+        ++ map (area: home.${area}) homeAreas
+        # The area is off by default (its own set is an opt-in import); this set has it on.
+        ++ [{dots.vscode.enable = lib.mkDefault true;}];
     };
     vscode = {imports = [home.vscode];};
     shell = {imports = [home.shell];};
