@@ -30,9 +30,10 @@
   defaults = import ./defaults.nix {inherit glyph;};
 
   # A colour is a "#rrggbb" or the name of an entry of the prompt's palette
-  # (dots.shell.starship.palette, defaults in ../palette.nix), the one list of colours that
-  # starship's own segments draw from too. A name is turned into its #rrggbb here, wherever a
-  # colour is compared or written, so the rest of the module only ever sees hex.
+  # (dots.shell.starship.palette, defaults in features/theme/_starship-palette.nix), the one
+  # list of colours that starship's own segments draw from too. A name is turned into its
+  # #rrggbb here, wherever a colour is compared or written, so the rest of the module only
+  # ever sees hex.
   palette = config.dots.shell.starship.palette;
   isHex = c: builtins.match "#[0-9a-fA-F]{6}" c != null;
   resolve = c:

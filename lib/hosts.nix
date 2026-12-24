@@ -3,8 +3,8 @@
 # specific to it, so a host definition can live outside this repo and consume it
 # as `dots.lib.mkNixos` / `dots.lib.mkHome`.
 #
-# The upstream modules dots' own module sets need (DankMaterialShell, stylix,
-# ...) are imported by those sets (flake.nix), not here, so the sets also work
+# The upstream modules dots' own module sets need (DankMaterialShell and
+# its plugins, ...) are imported by those sets (flake.nix), not here, so the sets also work
 # in a plain configuration. Moving them there reordered some lists (the
 # packages in home-manager-path) and nothing else.
 {inputs}: let
@@ -84,11 +84,6 @@ in {
         config.allowUnfreePredicate = mkUnfreePredicate unfreeExtra;
       };
       extraSpecialArgs = {inputs = withDots extraInputs;};
-      modules =
-        modules
-        ++ [
-          # On NixOS stylix's own module brings this in; see flake.nix.
-          inputs.stylix.homeModules.stylix
-        ];
+      inherit modules;
     };
 }

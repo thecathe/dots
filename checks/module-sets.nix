@@ -4,7 +4,7 @@
 # module added by hand. The README says "a host imports dots.homeModules.default";
 # this is what proves that sentence. Before the sets imported the upstream
 # modules whose options they set (DankMaterialShell, its plugin registry,
-# DankSearch, DankCalendar, stylix) it was true only through `mkNixos` and
+# DankSearch, DankCalendar, and then stylix) it was true only through `mkNixos` and
 # `mkHome`, and nothing noticed, because every host used them.
 #
 # Only derivation paths are computed (written to a file, nothing is built), so
@@ -85,9 +85,7 @@
     niri = c: c.wayland.windowManager.niri.enable;
     flameshot = c: c.systemd.user.services ? flameshot;
     opam = c: c.home.activation ? opamGlobalSwitch;
-    # stylix is not imported into a plain configuration, so what the switch changes
-    # there is the warning that the theme is skipped.
-    stylix = c: lib.any (w: lib.hasInfix "stylix" w) c.warnings;
+    theme = c: c.xresources.properties ? "*color0";
     terminfo = c: c.home.file ? ".terminfo";
     latex = c: hasPackage "tectonic-wrapped" c.home.packages;
     music = c: hasPackage "playerctl" c.home.packages;
@@ -102,13 +100,13 @@
   nixosAreas = {
     direnv = c: c.programs.direnv.enable;
     firefox = c: c.programs.firefox.enable;
-    # stylix adds fonts of its own, so look for one only dots' list has.
+    # Look for a font only dots' list has.
     fonts = c: lib.any (p: lib.hasInfix "mononoki" (toString p)) c.fonts.packages;
     git = c: c.programs.git.enable;
     nautilus = c: c.services.gvfs.enable;
     nixLd = c: c.programs.nix-ld.enable;
     niri = c: c.programs.niri.enable;
-    stylix = c: c.stylix.enable;
+    theme = c: c.console.colors != [];
     terminfo = c: lib.any (p: lib.hasInfix "-kitty-" (toString p) && lib.hasSuffix "-terminfo" (toString p)) c.environment.systemPackages;
     vscode = c: hasPackage "vscode" c.environment.systemPackages;
     zsh = c: c.programs.zsh.enable;
@@ -139,12 +137,10 @@ in {
         + homeDrv [dots.homeModules.default dots.homeModules.shell dots.homeModules.vscode]
       ));
 
-  module-sets-nixos =
-    assert written "nixos" "stylix is not enabled by dots.nixosModules.default" nixosAlone.config.stylix.enable;
-    assert written "nixos" "importing the set twice changes the system" (nixosTwice.config.system.build.toplevel.drvPath == nixosAlone.config.system.build.toplevel.drvPath);
-      pkgs.writeText "module-sets-nixos-evaluates" (builtins.unsafeDiscardStringContext (
-        nixosAlone.config.system.build.toplevel.drvPath
-      ));
+  module-sets-nixos = assert written "nixos" "importing the set twice changes the system" (nixosTwice.config.system.build.toplevel.drvPath == nixosAlone.config.system.build.toplevel.drvPath);
+    pkgs.writeText "module-sets-nixos-evaluates" (builtins.unsafeDiscardStringContext (
+      nixosAlone.config.system.build.toplevel.drvPath
+    ));
 
   # dots.checkout is the one place that says where the working copy is: moving it
   # must move every module that reads or writes a file in it, and none may keep the

@@ -140,9 +140,9 @@
     overlay =
       config.dots.dank.settingsOverlay
       // {
-        # Written into DMS's settings by stylix's DMS target; without stylix there is
-        # no custom theme, which is also the canonical default (the clean filter's
-        # `.customThemeFile = ""`).
+        # Empty unless something sets programs.dank-material-shell.settings.customThemeFile
+        # (stylix did, until dots dropped it; DMS's theme is `dynamic`, from the wallpaper),
+        # which is also the canonical default (the clean filter's `.customThemeFile = ""`).
         customThemeFile = "${config.programs.dank-material-shell.settings.customThemeFile or ""}";
       };
     overlayFile = pkgs.writeText "dank-settings-overlay.json" (builtins.toJSON overlay);
@@ -722,10 +722,9 @@ in {
     # settings.json is tracked directly: symlinked straight into the dots repo so the
     # DMS settings app can write to it (Qt's QSaveFile resolves symlinks and writes
     # through them), instead of nix's default read-only nix-store-backed symlink.
-    # mkForce: stylix's dank-material-shell integration also injects a small settings
-    # fragment (theme name/font/transparency); this wins so the tracked file is the
-    # single source of truth. Re-run stylix's dank-material-shell target and copy any
-    # font/transparency values you want to keep back into settings.json if you change them.
+    # mkForce: the DMS module writes its own settings.json from
+    # programs.dank-material-shell.settings when anything sets them (stylix did, until dots
+    # dropped it); this wins, so the tracked file is the single source of truth.
     xdg.configFile."DankMaterialShell/settings.json".source = lib.mkForce (
       config.lib.file.mkOutOfStoreSymlink "${config.dots.checkout}/modules/home/dank/settings.json"
     );

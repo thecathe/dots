@@ -1,12 +1,18 @@
-# The prompt's palette, in one place. Starship draws every segment from it: starship.nix hands
-# it to starship as `[palettes.gruvbox_dark]`, which is the name the gruvbox-rainbow preset
-# uses, so these entries replace the preset's (the first ten are the preset's own values, so
-# the prompt looks the same) and add the faded ones. The layer and ssh segments
-# (starship-layers/defaults.nix) take their colours from it by name, so there is one list of
-# colours to look at, and to change. Both can still use a literal "#rrggbb" instead.
+# The prompt's palette, in one place. Starship draws every segment from it:
+# features/shell/_home/starship.nix hands it to starship as `[palettes.gruvbox_dark]`, which
+# is the name the gruvbox-rainbow preset uses, so these entries replace the preset's (the
+# first ten are the preset's own values, so the prompt looks the same) and add the faded
+# ones. The layer and ssh segments (features/shell/_home/starship-layers/defaults.nix) take
+# their colours from it by name, so there is one list of colours to look at, and to change.
+# Both can still use a literal "#rrggbb" instead.
 #
 # This file is only what applies when nothing overrides it: `dots.shell.starship.palette`
 # (a host's own entries are added to these, and replace one of the same name).
+#
+# It lives with the theme's palette (./_palette.nix) so that the palettes are in one place, but it
+# is not drawn from it: the prompt uses gruvbox's neutral and faded tiers, the theme its bright
+# one. Only the shell feature reads it, so a flake that imports the shell without the theme gets
+# the same prompt.
 #
 # The names are starship's: a segment uses `bg:color_faded_red`. Gruvbox has three tiers of
 # each accent (bright, neutral, faded); the preset uses the neutral one, and the faded
