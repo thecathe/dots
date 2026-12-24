@@ -292,9 +292,17 @@ in {
       {
         dots.epi.web.package = webStub;
         dots.epi.window.side = "left";
-        dots.epi.web.width = 0.5;
+        dots.epi.settings.window.width = 0.5;
       }
     ];
+    # the old name of the width, renamed into the settings
+    webOldWidth = webOn [
+      {
+        dots.epi.web.package = webStub;
+        dots.epi.web.width = 0.6;
+      }
+    ];
+    webSettings = webOn [{dots.epi.settings.words.stack = "pile";}];
     webKeyed = webOn [
       {
         dots.epi.web.package = webStub;
@@ -358,6 +366,10 @@ in {
           type = attrsOf unspecified;
           default = {};
         };
+        xdg.configFile = lib.mkOption {
+          type = attrsOf unspecified;
+          default = {};
+        };
         wayland.windowManager.niri.extraConfig = lib.mkOption {
           type = lines;
           default = "";
@@ -368,7 +380,7 @@ in {
         };
       };
     };
-    alone' = extra: (lib.evalModules {modules = [../features/epi/_home.nix stand-ins {dots.epi.enable = true;} extra];}).config;
+    alone' = extra: (lib.evalModules {modules = [../features/epi/_home.nix stand-ins {_module.args.pkgs = pkgs;} {dots.epi.enable = true;} extra];}).config;
     failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
     mentions = word: c: lib.any (lib.hasInfix word) (failed c);
   in
@@ -397,6 +409,10 @@ in {
     assert written "epi" "the web window's key is not the one asked for" (lib.hasInfix "Mod+Shift+E hotkey-overlay-title" (keysOf webKeyed) && !(lib.hasInfix "Mod+E " (keysOf webKeyed)));
     assert written "epi" "with the web key null, niri still includes a binds file, or the window lost its rule or entry" (keysOf webNoKey == null && webRegex webNoKey != null && web.xdg.desktopEntries ? epi-web);
     assert written "epi" "the web window's rule does not float it, or its width is not a third by default (and the width asked for otherwise)" (lib.hasInfix "open-floating true" (rule web) && lib.hasInfix "default-column-width { proportion 0.333300; }" (rule web) && lib.hasInfix "default-column-width { proportion 0.500000; }" (rule webLeft));
+    assert written "epi" "the old dots.epi.web.width is not the window's width any more" (lib.hasInfix "default-column-width { proportion 0.600000; }" (rule webOldWidth));
+    assert written "epi" "epi's settings file is written with dots.epi off, or not written with it on" (!(alone.xdg.configFile ? "epi/config.toml") && full.xdg.configFile ? "epi/config.toml");
+    assert written "epi" "the settings file is not the checked one: built by `epi config check`" (lib.hasInfix "epi config check /nix/store/" (toString full.xdg.configFile."epi/config.toml".source.buildCommand or ""));
+    assert written "epi" "a setting does not change the settings file" (webSettings.xdg.configFile."epi/config.toml".source.drvPath != web.xdg.configFile."epi/config.toml".source.drvPath);
     assert written "epi" "the web window is not docked to the side asked for (dots.epi.window.side)" (lib.hasInfix "relative-to=\"top-right\"" (rule web) && lib.hasInfix "relative-to=\"top-left\"" (rule webLeft));
     assert written "epi" "the web window's rule does not match its app-id exactly (anchored at both ends, the dot is a dot, and a test build's app-id is left alone): ${toString (webRegex web)}" (let r = webRegex web; in r != null && lib.hasPrefix "^" r && lib.hasSuffix "$" r && builtins.match r "dev.thecathe.epi" != null && builtins.match r "dev.thecathe.epi.test" == null && builtins.match r "devXthecatheXepi" == null && builtins.match r "xdev.thecathe.epi" == null);
     assert written "epi" "the retired nvim window still has a key, a rule or an entry" (!(lib.hasInfix "Mod+N" (keysOf web)) && !(lib.hasInfix "app-id=r#\"^epi$\"#" (rule web)) && !(web.xdg.desktopEntries ? epi-scratch) && !(web.xdg.desktopEntries ? epi-tree));
