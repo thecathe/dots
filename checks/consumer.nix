@@ -557,8 +557,8 @@
   in
     assert lib.assertMsg (has on && !(has off))
     "consumer-appvol: `appvol` is installed when, and only when, dots.appvol.enable is set";
-    assert lib.assertMsg (on.dots.appvol.package.drvPath == (import "${dots}/modules/home/appvol/package.nix" {inherit pkgs;}).drvPath)
-    "consumer-appvol: the package is not package.nix built for the consumer's nixpkgs";
+    assert lib.assertMsg (on.dots.appvol.package.drvPath == (import "${dots}/features/appvol/_package.nix" {inherit pkgs;}).drvPath)
+    "consumer-appvol: the package is not _package.nix built for the consumer's nixpkgs";
     assert lib.assertMsg (lib.attrNames on.dots == ["appvol"])
     "consumer-appvol: the export declares options besides dots.appvol (${toString (lib.attrNames on.dots)})";
       check "consumer-appvol-evaluates" [dots.homeModules.appvol {dots.appvol.enable = true;}];

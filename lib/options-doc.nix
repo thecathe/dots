@@ -60,11 +60,14 @@
   # Where a declaring file is shown and linked: the file's path in the repository
   # (not the store path it was evaluated from, which differs on every commit and
   # on every machine), on the integration branch. A module imported as a directory
-  # is declared by the directory; the file is its default.nix.
+  # is declared by the directory; the file is its default.nix. A module a feature
+  # defines inline under `flake.modules` is declared at "<file>, via option
+  # flake.modules...", flake-parts' note of how it was reached: the file is the part
+  # before the comma.
   root = "${toString dots}/";
   repo = "https://github.com/thecathe/dots/blob/main/";
   declaredAt = path: let
-    s = toString path;
+    s = lib.head (lib.splitString ", via option " (toString path));
     rel = lib.removePrefix root s;
     file =
       if lib.hasSuffix ".nix" rel

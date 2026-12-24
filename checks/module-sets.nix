@@ -404,7 +404,15 @@ in {
     assert written "epi" "the web window is not docked to the side asked for (dots.epi.window.side)" (lib.hasInfix "relative-to=\"top-right\"" (rule web) && lib.hasInfix "relative-to=\"top-left\"" (rule webLeft));
     assert written "epi" "the web window's rule does not match its app-id exactly (anchored at both ends, the dot is a dot, and a test build's app-id is left alone): ${toString (webRegex web)}" (let r = webRegex web; in r != null && lib.hasPrefix "^" r && lib.hasSuffix "$" r && builtins.match r "dev.thecathe.epi" != null && builtins.match r "dev.thecathe.epi.test" == null && builtins.match r "devXthecatheXepi" == null && builtins.match r "xdev.thecathe.epi" == null);
     assert written "epi" "the retired nvim window still has a key, a rule or an entry" (!(lib.hasInfix "Mod+N" (keysOf web)) && !(lib.hasInfix "app-id=r#\"^epi$\"#" (rule web)) && !(web.xdg.desktopEntries ? epi-scratch) && !(web.xdg.desktopEntries ? epi-tree));
-    assert written "epi" "a host that still sets the nvim window's package or keys is not told it is retired" (lib.all (o: mentions "nvim note window is retired" (alone' {dots.epi = {package = stub; forest = "/srv/notes";} // o;})) [{window.package = stub;} {window.keys.scratch = "Mod+N";} {window.keys.tree = null;}]);
+    assert written "epi" "a host that still sets the nvim window's package or keys is not told it is retired" (lib.all (o:
+      mentions "nvim note window is retired" (alone' {
+        dots.epi =
+          {
+            package = stub;
+            forest = "/srv/notes";
+          }
+          // o;
+      })) [{window.package = stub;} {window.keys.scratch = "Mod+N";} {window.keys.tree = null;}]);
     assert written "epi" "a resident window is there without being asked for: --resident, a quit key or a services row by default" (!(lib.hasInfix "--resident" (keysOf web)) && !(lib.hasInfix "--resident" web.xdg.desktopEntries.epi-web.exec) && !(lib.hasInfix "--quit" (keysOf web)) && svc web == null && !(lib.hasInfix "--quit" (keysOf webKeyed)));
     assert written "epi" "a resident window is not started with --resident, by its key or by its launcher entry: ${webResident.xdg.desktopEntries.epi-web.exec}" (lib.hasInfix ''Mod+E hotkey-overlay-title="epi: a note (window)" { spawn "epi-window-web" "--app-id" "dev.thecathe.epi" "--forest" "/srv/notes" "--resident"; }'' (keysOf webResident) && webResident.xdg.desktopEntries.epi-web.exec == "epi-window-web --app-id dev.thecathe.epi --forest /srv/notes --resident");
     assert written "epi" "the input method is not kept in front of a resident window's command" (lib.hasInfix ''{ spawn "env" "GTK_IM_MODULE=ibus" "epi-window-web" "--app-id" "dev.thecathe.epi" "--forest" "/srv/notes" "--resident"; }'' (keysOf webResidentIm));

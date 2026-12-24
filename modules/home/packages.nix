@@ -1,43 +1,12 @@
+# dots.packages: dots' general-purpose package list, and the defaults the home set
+# gives other areas' options. The list of areas the set imports is in
+# features/flake/module-sets.nix.
 {
   config,
   lib,
   pkgs,
   ...
 }: {
-  imports = [
-    ../shared/identity.nix
-    ../shared/services.nix
-    ./nixd.nix
-    ./nix-your-shell.nix
-    ./wm
-    ./dank
-    ./wallpaper
-    ./music
-    ./latex.nix
-    ./terminfo.nix
-    ./git
-    ./nvim
-    ./stylix
-    ./shell
-    ./firefox
-    # ./hyprland
-    ./vscode
-    ./obsidian
-    ./opam
-    ./globalprotect
-    ./dictation
-    ./flameshot
-    ./zathura # epub reader?
-    ./navi # cheatsheets, incl. keyboard shortcuts (navi/cheats)
-    ./repos # the `repos` CLI; with DMS, the repositories bar menu (dank/repos-menu.nix)
-    ./group # the `group` CLI over repositories that hold other repositories as submodules
-    ./services # the `services` CLI over dots.services (the services bar menu is dank/services-menu.nix)
-    ./appvol # the `appvol` command: the volume of each application's sound, set by name
-    ./epi # the `epi` CLI, quick notes into a forester forest; the host supplies the package
-    ./rebuild # the `rebuild` and `rebuild-pinned` aliases, for a machine built from a hosts flake
-    ./profiles # dots.profile.<name>.enable: named bundles, off by default
-  ];
-
   # options.myConfig.onto-nvimPlugin.enable = lib.mkEnableOption "onto nvim plugin";
 
   # Every area of this set has a `dots.<area>.enable` switch: turn one off to leave that
