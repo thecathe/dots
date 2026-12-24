@@ -5,9 +5,7 @@
   pkgs,
   ...
 }: {
-  options.dots.niri.enable = lib.mkEnableOption "the niri compositor (the system side)" // {default = true;};
-
-  config = lib.mkIf config.dots.niri.enable {
+  config = {
     programs.niri = {
       enable = true;
       package = pkgs.niri;

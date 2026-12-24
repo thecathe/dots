@@ -5,7 +5,7 @@
 }: let
   home = config.home.homeDirectory;
 in {
-  config = lib.mkIf config.dots.dank.enable {
+  config = {
     # DankSearch (dsearch): indexed filesystem search behind DMS Spotlight's
     # Files tab and `/` prefix (see dankLauncherV2Include*InAll in
     # settings.json for merging results into the All tab). The module comes from

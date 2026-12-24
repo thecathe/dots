@@ -4,9 +4,7 @@
   pkgs,
   ...
 }: {
-  options.dots.nautilus.enable = lib.mkEnableOption "the Nautilus file manager and gvfs" // {default = true;};
-
-  config = lib.mkIf config.dots.nautilus.enable {
+  config = {
     environment.systemPackages = with pkgs; [
       nautilus
     ];

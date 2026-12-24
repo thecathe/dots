@@ -27,8 +27,6 @@
   };
 in {
   options.dots.meelo = {
-    enable = lib.mkEnableOption "Meelo, a self-hosted music server run in Docker, started by hand (`meelo up`)";
-
     directory = lib.mkOption {
       type = lib.types.str;
       default = "/var/lib/meelo";
@@ -62,11 +60,11 @@ in {
     };
   };
 
-  config = lib.mkIf cfg.enable {
+  config = {
     assertions = [
       {
         assertion = config.virtualisation.docker.enable;
-        message = "dots.meelo runs Meelo in Docker: also set dots.docker.enable = true.";
+        message = "dots.meelo runs Meelo in Docker: import the docker feature too.";
       }
     ];
 

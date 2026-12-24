@@ -119,13 +119,6 @@
   '';
 in {
   options.dots.gpuScreenRecorder = {
-    enable = lib.mkEnableOption ''
-      GPU Screen Recorder, a ShadowPlay-style recorder with an instant-replay
-      buffer and an overlay UI, which the niri module binds to Mod+Alt+Z (and
-      Mod+Alt+F6..F12, see features/niri/_home/niri/gsr-binds.kdl). Installs two setcap
-      wrappers: gsr-kms-server (cap_sys_admin, for promptless capture) and
-      gsr-global-hotkeys (cap_setuid, which only the recorder's own hotkeys use)'';
-
     settings = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
       default = {};
@@ -141,7 +134,7 @@ in {
     };
   };
 
-  config = lib.mkIf cfg.enable {
+  config = {
     # The recorder's own global hotkeys are off: they grab every keyboard, so
     # Alt+Z, Print and the rest never reach any other program, niri included.
     # Mod+... binds in niri (gsr-binds.kdl) send the same commands to the UI

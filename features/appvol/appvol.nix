@@ -20,8 +20,6 @@
     key = "dots-appvol-home";
 
     options.dots.appvol = {
-      enable = lib.mkEnableOption "the appvol command: the volume of each application's sound, set by name and remembered by WirePlumber";
-
       package = lib.mkOption {
         type = lib.types.package;
         default = import ./_package.nix {inherit pkgs;};
@@ -30,7 +28,7 @@
       };
     };
 
-    config = lib.mkIf cfg.enable {
+    config = {
       home.packages = [cfg.package];
     };
   };

@@ -41,7 +41,7 @@ in {
       };
     }
 
-    (lib.mkIf cfg.enable (lib.mkMerge [
+    (lib.mkMerge [
       {
         # The fonts, installed and made fontconfig's defaults for the session (where fontconfig is
         # on: the base profile turns it on, this does not).
@@ -198,6 +198,6 @@ in {
             });
         };
       }))
-    ]))
+    ])
   ];
 }

@@ -125,7 +125,7 @@ in {
     '';
   };
 
-  config = lib.mkIf config.dots.dank.enable {
+  config = {
     dots.dank.curatedMenu.entries = [
       {
         key = "c";

@@ -19,9 +19,7 @@
     auto-move-windows # which workspace an application opens on
   ];
 in {
-  options.dots.profile.gnome.enable = lib.mkEnableOption "the home gnome profile: GNOME Shell extensions and a dark GTK theme";
-
-  config = lib.mkIf config.dots.profile.gnome.enable {
+  config = {
     dconf.enable = mkDefault true;
 
     home.packages =

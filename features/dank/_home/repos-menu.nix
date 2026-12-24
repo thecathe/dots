@@ -13,6 +13,7 @@
 {
   config,
   lib,
+  options,
   pkgs,
   ...
 }: let
@@ -29,11 +30,8 @@
   # same way (SessionService).
   detached = ["systemd-run" "--user" "--scope" "--collect" "--quiet"];
 in {
-  # The options the menu reads, so this file also works imported on its own
-  # (modules dedupe by path).
-  imports = [../../../features/repos/_home];
-
-  config = lib.mkIf (cfg.enable && config.dots.dank.enable) {
+  # Only beside the repos feature, whose command and options it is a menu over.
+  config = lib.mkIf (options.dots ? repos) {
     programs.dank-material-shell.plugins.dotsRepos = {
       enable = true;
       src = ./plugins/dotsRepos;

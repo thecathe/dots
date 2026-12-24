@@ -157,8 +157,6 @@ in {
   imports = [../services/_shared.nix];
 
   options.dots.globalprotect = {
-    enable = lib.mkEnableOption "the globalprotect command (GlobalProtect VPN through gpclient)";
-
     portal = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
@@ -194,11 +192,11 @@ in {
     authPackage = lib.mkPackageOption pkgs "gpauth" {};
   };
 
-  config = lib.mkIf cfg.enable {
+  config = {
     assertions = [
       {
         assertion = cfg.portal != null && cfg.portal != "";
-        message = "dots.globalprotect.portal must be set when dots.globalprotect.enable is true";
+        message = "dots.globalprotect.portal must be set: the globalprotect feature is imported without it";
       }
     ];
 

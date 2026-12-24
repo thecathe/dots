@@ -13,9 +13,7 @@
     '';
   };
 
-  options.dots.firefox.enable = lib.mkEnableOption "Firefox policies and profiles" // {default = true;};
-
-  config = lib.mkIf config.dots.firefox.enable {
+  config = {
     # https://mynixos.com/home-manager/options/programs.firefox
     programs.firefox = {
       enable = true;

@@ -331,7 +331,7 @@ in {
   # and needs no flake input here. applyPatches fails the build if a registry
   # bump changes the patched lines, so the patch cannot silently stop applying.
 
-  config = lib.mkIf config.dots.wallpaper.enable {
+  config = {
     xdg.configFile."DankMaterialShell/plugins/wallpaperBing".source = lib.mkIf bingPlugin.enable (lib.mkForce (pkgs.applyPatches {
       name = "dms-plugin-wallpaperBing-keep-manual-choice";
       src = bingPlugin.src;

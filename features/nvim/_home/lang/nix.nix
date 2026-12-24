@@ -20,7 +20,7 @@ in {
   # dots.nixd is declared here too so this works when imported on its own.
   imports = [../../../../features/nixd/_home.nix];
 
-  config = lib.mkIf config.dots.nvim.enable {
+  config = {
     xdg.configFile."nvim/lua/lang/nix.lua".text =
       builtins.replaceStrings
       ["@@NIXPKGS_EXPR@@" "@@OPTIONS@@"]

@@ -6,9 +6,7 @@
   pkgs,
   ...
 }: {
-  options.dots.profile.office.enable = lib.mkEnableOption "the home office profile: LibreOffice";
-
-  config = lib.mkIf config.dots.profile.office.enable {
+  config = {
     home.packages = [pkgs.libreoffice];
   };
 }

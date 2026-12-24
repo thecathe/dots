@@ -18,9 +18,7 @@
     # configuration that imports it twice gets it once.
     key = "dots-vscode-nixos";
 
-    options.dots.vscode.enable = lib.mkEnableOption "stock VS Code, system-wide" // {default = true;};
-
-    config = lib.mkIf config.dots.vscode.enable {
+    config = {
       environment.systemPackages = with pkgs; [
         vscode
       ];
@@ -112,7 +110,6 @@
     imports = [./_home/profile-ui-state.nix ./_home/workspaces.nix ../../features/nixd/_home.nix];
 
     options.dots.vscode = {
-      enable = lib.mkEnableOption "VS Code with dots' settings, keybindings and profiles";
       profiles = lib.mkOption {
         type = lib.types.listOf (lib.types.enum otherProfiles);
         default = otherProfiles;
@@ -141,7 +138,7 @@
       };
     };
 
-    config = lib.mkIf cfg.enable {
+    config = {
       programs.vscode = {
         enable = true;
         # Nix never ships setuid-root binaries in the store (only NixOS's

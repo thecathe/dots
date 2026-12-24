@@ -108,8 +108,6 @@ in {
   ];
 
   options.dots.epi = {
-    enable = lib.mkEnableOption "the epi CLI, quick notes written into a forester forest";
-
     package = lib.mkOption {
       type = lib.types.nullOr lib.types.package;
       default = null;
@@ -231,15 +229,15 @@ in {
     };
   };
 
-  config = lib.mkIf cfg.enable {
+  config = {
     assertions = [
       {
         assertion = cfg.package != null;
-        message = "dots.epi.enable is set but dots.epi.package is not: dots does not take epi as an input, so the host must supply the package.";
+        message = "the epi feature is imported but dots.epi.package is not set: dots does not take epi as an input, so the host must supply the package.";
       }
       {
         assertion = cfg.forest != null;
-        message = "dots.epi.enable is set but dots.epi.forest is not: give the path of the forest epi writes into.";
+        message = "the epi feature is imported but dots.epi.forest is not set: give the path of the forest epi writes into.";
       }
     ];
 

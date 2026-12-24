@@ -3,9 +3,7 @@
   lib,
   ...
 }: {
-  options.dots.zathura.enable = lib.mkEnableOption "the zathura PDF reader" // {default = true;};
-
-  config = lib.mkIf config.dots.zathura.enable {
+  config = {
     ## pdf reader
     programs.zathura = {
       enable = true;

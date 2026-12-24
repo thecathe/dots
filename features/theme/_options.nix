@@ -23,8 +23,6 @@
     };
 in {
   options.dots.theme = {
-    enable = lib.mkEnableOption "dots' theme: the palette and fonts applied to the console, Qt, the login screen, kitty, tmux, X resources, Firefox and DankCalendar" // {default = true;};
-
     polarity = lib.mkOption {
       type = lib.types.enum ["dark" "light"];
       default = "dark";

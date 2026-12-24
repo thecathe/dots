@@ -7,7 +7,7 @@
 }: let
   # GPU Screen Recorder is a NixOS-side opt-in (features/gpu-screen-recorder/_nixos.nix),
   # so the hosts that have it are the ones that get its key binds.
-  gpuScreenRecorder = osConfig != null && (osConfig.dots.gpuScreenRecorder.enable or false);
+  gpuScreenRecorder = osConfig != null && osConfig.dots ? gpuScreenRecorder;
 
   # The gap between windows, from the one `gaps` line of config.kdl's layout
   # block: niri-move-column judges "full width" as the monitor's width less a gap
@@ -65,13 +65,11 @@
     niri = config.wayland.windowManager.niri.package;
   };
 in {
-  options.dots.niri.enable = lib.mkEnableOption "the niri window manager configuration" // {default = true;};
-
   options.dots.niri.closeView.enable =
     lib.mkEnableOption "niri-close-view: after the focused window closes, the neighbours of the window niri focuses next are scrolled into view, and the focus stays on it (a listener on niri's event stream, run as a systemd user service)"
     // {default = true;};
 
-  config = lib.mkIf config.dots.niri.enable {
+  config = {
     wayland.windowManager.niri = {
       enable = true;
       package = pkgs.niri;

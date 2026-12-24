@@ -50,9 +50,7 @@
     done
   '';
 in {
-  options.dots.profile.gaming.enable = lib.mkEnableOption "the gaming profile: Steam, gamemode, the Wine and Proton tools, Lutris and the nix-gaming cache";
-
-  config = lib.mkIf config.dots.profile.gaming.enable {
+  config = {
     nix.settings = {
       substituters = ["https://nix-gaming.cachix.org"];
       trusted-public-keys = ["nix-gaming.cachix.org-1:nbjlureqMbRAxR1gJ/f3hxemL9svXaZF/Ees8vCUUs4="];

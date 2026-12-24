@@ -6,7 +6,7 @@
 }:
 ## https://wiki.nixos.org/wiki/Thumbnails#Enable_Video_Thumbnails
 {
-  config = lib.mkIf config.dots.media.enable {
+  config = {
     environment.systemPackages = with pkgs; [
       ffmpeg-headless
       ffmpegthumbnailer

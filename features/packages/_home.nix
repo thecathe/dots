@@ -16,15 +16,13 @@
   # features/flake/module-sets.nix; dictation, globalprotect, repos, group, rebuild, epi,
   # appvol), each with its own `enable`. flameshot is on by default. The `services` command
   # is on wherever there is a dots.services entry (dots.servicesCli.enable).
-  options.dots.packages.enable = lib.mkEnableOption "dots' general-purpose package list (the tools in home.packages below)" // {default = true;};
-
   config = {
     dots.user.name = lib.mkDefault config.home.username;
 
     # dots.services CLIs (features/services/_shared.nix), then the rest.
     home.packages =
       config.dots.servicesPackages
-      ++ lib.optionals config.dots.packages.enable (with pkgs; [
+      ++ (with pkgs; [
         ## essential
         wget
         fzf

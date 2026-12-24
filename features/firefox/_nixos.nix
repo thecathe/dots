@@ -3,9 +3,7 @@
   lib,
   ...
 }: {
-  options.dots.firefox.enable = lib.mkEnableOption "Firefox with dots' policies" // {default = true;};
-
-  config = lib.mkIf config.dots.firefox.enable {
+  config = {
     programs.firefox = {
       enable = true;
 

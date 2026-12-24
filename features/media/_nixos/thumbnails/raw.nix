@@ -6,7 +6,7 @@
 }:
 ## https://wiki.nixos.org/wiki/Thumbnails#Enable_RAW_(Camera)_Image_Thumbnails
 {
-  config = lib.mkIf config.dots.media.enable {
+  config = {
     environment.systemPackages = with pkgs; [
       gdk-pixbuf
       # Allow gdk-pixbuf to thumbnail RAW photos by extracting the embedded jpeg

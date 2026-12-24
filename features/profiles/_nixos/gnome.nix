@@ -13,9 +13,7 @@
 }: let
   inherit (lib) mkDefault;
 in {
-  options.dots.profile.gnome.enable = lib.mkEnableOption "the gnome profile: GNOME and GDM, the GNOME portals and its core apps less the ones this setup does not use";
-
-  config = lib.mkIf config.dots.profile.gnome.enable {
+  config = {
     services.displayManager.gdm.enable = mkDefault true;
     services.desktopManager.gnome.enable = mkDefault true;
 

@@ -145,8 +145,6 @@
   '';
 in {
   options.dots.dictation = {
-    enable = lib.mkEnableOption "offline voice dictation (voxtype with a Parakeet model)";
-
     notifyOnFallback = lib.mkOption {
       type = lib.types.bool;
       default = true;
@@ -284,7 +282,7 @@ in {
     };
   };
 
-  config = lib.mkIf cfg.enable {
+  config = {
     dots.dictation.settings = {
       engine = lib.mkDefault "parakeet";
       parakeet = {

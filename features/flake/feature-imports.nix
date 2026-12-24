@@ -15,7 +15,6 @@
 # An entry:
 #   areas     the areas (`flake.modules.<class>`) it consists of
 #   needs     the features here that it reads or sets the options of
-#   switches  the options it turns on
 #   modules   anything else it imports
 {
   config,
@@ -33,15 +32,13 @@
     feature = name: {
       areas ? [],
       needs ? [],
-      switches ? [],
       modules ? [],
     }: {
       key = "dots-feature-${class}-${name}";
       imports =
         modules
         ++ map (area: published.${area}) areas
-        ++ map (need: features.${need}) needs
-        ++ map (switch: lib.setAttrByPath (lib.splitString "." switch) (lib.mkDefault true)) switches;
+        ++ map (need: features.${need}) needs;
     };
     features = lib.mapAttrs feature entries;
     # A new area must be put in some feature, or no host could choose it.
@@ -50,18 +47,14 @@
     lib.throwIf (missing != []) "features.${class}: no feature holds the areas ${toString missing}"
     features;
 
-  # An area with a switch of the same name, and nothing else to it.
-  simple = area: {
-    areas = [area];
-    switches = ["dots.${area}.enable"];
-  };
+  # The area of the same name, and nothing else to it.
+  simple = area: {areas = [area];};
 
   home = {
     # ---- bundles ----
     base = {
       needs = ["packages" "identity" "services" "nixd" "nix-your-shell" "terminfo" "git" "nvim" "shell" "navi"];
       modules = [(profiles + "/_home/base.nix")];
-      switches = ["dots.profile.base.enable"];
     };
     desktop.needs = ["wm" "dank" "wallpaper" "theme" "firefox" "music" "zathura" "obsidian" "appvol"];
     dev.needs = ["vscode" "latex" "opam" "repos" "group"];
@@ -77,7 +70,6 @@
     nixd.areas = ["nixd"];
     nix-your-shell = {
       areas = ["nix-your-shell"];
-      switches = ["dots.nixYourShell.enable"];
     };
     terminfo = simple "terminfo";
     git = simple "git" // {needs = ["identity"];};
@@ -87,13 +79,10 @@
 
     wm = {
       areas = ["wm"];
-      switches = ["dots.niri.enable"];
     };
-    # Its dictation indicator reads the options of dictation, which stays off here.
     dank =
       simple "dank"
       // {
-        areas = ["dank" "dictation"];
         needs = ["services"];
         modules = [
           inputs.dms.homeModules.dank-material-shell
@@ -125,15 +114,12 @@
     rebuild = simple "rebuild"; # and dots.rebuild.{flake,dots,switch,target}
     gnome = {
       modules = [(profiles + "/_home/gnome.nix")];
-      switches = ["dots.profile.gnome.enable"];
     };
     office = {
       modules = [(profiles + "/_home/office.nix")];
-      switches = ["dots.profile.office.enable"];
     };
     gaming = {
       modules = [(profiles + "/_home/gaming.nix")];
-      switches = ["dots.profile.gaming.enable"];
     };
   };
 
@@ -142,7 +128,6 @@
     base = {
       needs = ["identity" "services" "git" "zsh" "terminfo" "direnv" "nix-ld"];
       modules = [(profiles + "/_nixos/base.nix")];
-      switches = ["dots.profile.base.enable"];
     };
     desktop.needs = ["niri" "dank" "theme" "fonts" "firefox" "nautilus" "login-sessions"];
     dev.needs = ["vscode" "docker"];
@@ -159,7 +144,6 @@
     direnv = simple "direnv";
     nix-ld = {
       areas = ["nix-ld"];
-      switches = ["dots.nixLd.enable"];
     };
 
     niri = simple "niri";
@@ -178,17 +162,15 @@
     docker = simple "docker" // {needs = ["identity"];};
 
     # ---- chosen by name ----
-    # The music player and the thumbnailers. Its area also declares Immich and Meelo.
+    # The music player and the thumbnailers.
     media = simple "media" // {needs = ["services"];};
     immich = {
-      areas = ["media"];
+      areas = ["immich"];
       needs = ["services"];
-      switches = ["dots.immich.enable"];
     };
     meelo = {
-      areas = ["media"];
+      areas = ["meelo"];
       needs = ["services" "docker"];
-      switches = ["dots.meelo.enable"];
     };
     torrent = simple "torrent";
     waydroid = simple "waydroid";
@@ -196,16 +178,13 @@
     gpu-screen-recorder = {
       areas = ["gpu-screen-recorder"];
       needs = ["services"];
-      switches = ["dots.gpuScreenRecorder.enable"];
     };
     samba = {
       areas = ["network-sharing"];
       needs = ["identity"];
-      switches = ["dots.samba.enable"];
     };
     gnome = {
       modules = [(profiles + "/_nixos/gnome.nix")];
-      switches = ["dots.profile.gnome.enable"];
     };
     gaming = {
       needs = ["services"];
@@ -214,7 +193,6 @@
         inputs.nix-gaming.nixosModules.platformOptimizations
         (import (profiles + "/_nixos/gaming.nix") {inherit inputs;})
       ];
-      switches = ["dots.profile.gaming.enable"];
     };
   };
 in {

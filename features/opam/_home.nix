@@ -4,9 +4,7 @@
   lib,
   ...
 }: {
-  options.dots.opam.enable = lib.mkEnableOption "the opam global switch and the OCaml build tools" // {default = true;};
-
-  config = lib.mkIf config.dots.opam.enable {
+  config = {
     home.packages = with pkgs; [
       opam
       gcc

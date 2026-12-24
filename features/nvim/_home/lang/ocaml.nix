@@ -3,7 +3,7 @@
   lib,
   ...
 }: {
-  config = lib.mkIf config.dots.nvim.enable {
+  config = {
     xdg.configFile."nvim/lua/lang/ocaml.lua".source = ./ocaml.lua;
     programs.neovim.initLua = lib.mkAfter "require('lang.ocaml')";
   };

@@ -3,7 +3,7 @@
   lib,
   ...
 }: {
-  config = lib.mkIf config.dots.shell.enable {
+  config = {
     programs.tmux = {
       enable = true;
       shortcut = "b"; # Ctrl+b

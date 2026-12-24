@@ -333,7 +333,7 @@ in {
     };
   };
 
-  config = lib.mkIf (config.dots.shell.enable && cfg.enable) {
+  config = lib.mkIf cfg.enable {
     dots.shell.starship.layers.package = package;
 
     assertions =

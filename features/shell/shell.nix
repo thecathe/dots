@@ -21,6 +21,5 @@
       ./_home/zoxide.nix
       (import ./_home/mddog {inherit inputs;})
     ];
-    options.dots.shell.enable = lib.mkEnableOption "the shell setup (zsh, kitty, tmux, starship, zoxide, direnv, mddog)" // {default = true;};
   };
 }

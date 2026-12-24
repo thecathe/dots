@@ -37,7 +37,7 @@ in {
   # has dms.nix's clean filter reset it to true on the way into git, and its
   # overlay seed put a host's real value back (see options.dots.dank.settingsState).
 
-  config = lib.mkIf config.dots.dank.enable {
+  config = {
     dots.dank.settingsState.showDock = true;
 
     # dank-material-shell's own home-manager module (inputs.dms) defines the

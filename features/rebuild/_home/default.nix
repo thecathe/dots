@@ -54,8 +54,6 @@ in {
   imports = [../../checkout/_home.nix];
 
   options.dots.rebuild = {
-    enable = lib.mkEnableOption "the `rebuild` and `rebuild-pinned` aliases, which switch this machine from its hosts flake";
-
     flake = mkOption {
       type = types.str;
       example = "/home/alice/src/hosts";
@@ -89,7 +87,7 @@ in {
     };
   };
 
-  config = lib.mkIf cfg.enable {
+  config = {
     home.packages = [dotsSnapshot];
 
     programs.zsh = {

@@ -3,9 +3,7 @@
   lib,
   ...
 }: {
-  options.dots.git.enable = lib.mkEnableOption "git with LFS and dots' defaults" // {default = true;};
-
-  config = lib.mkIf config.dots.git.enable {
+  config = {
     # https://mynixos.com/options/programs.git
     programs.git = {
       enable = true;

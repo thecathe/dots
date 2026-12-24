@@ -14,5 +14,4 @@
     (lib.mkRenamedOptionModule ["dank" "settingsOverlay"] ["dots" "dank" "settingsOverlay"])
     (lib.mkRenamedOptionModule ["dank" "curatedMenu" "entries"] ["dots" "dank" "curatedMenu" "entries"])
   ];
-  options.dots.dank.enable = lib.mkEnableOption "DankMaterialShell with its menus and settings handling" // {default = true;};
 }

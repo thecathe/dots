@@ -9,7 +9,7 @@
 }: let
   mddogPkg = inputs.mddog.packages.${pkgs.stdenv.hostPlatform.system}.default;
 in {
-  config = lib.mkIf config.dots.shell.enable {
+  config = {
     xdg.configFile."mddog/config.toml".source = ./config.toml;
     home.packages = [mddogPkg];
   };
