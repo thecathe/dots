@@ -36,8 +36,8 @@
 # with real repositories under a throwaway $HOME.
 {inputs}: let
   pkgs = inputs.nixpkgs.legacyPackages.x86_64-linux;
-  group = import ../modules/home/group/package.nix {inherit pkgs;};
-  repos = import ../modules/home/repos/package.nix {inherit pkgs;};
+  group = import ../features/group/_home/package.nix {inherit pkgs;};
+  repos = import ../features/repos/_home/package.nix {inherit pkgs;};
 in {
   group = pkgs.runCommand "group-behaviour" {nativeBuildInputs = [group pkgs.git pkgs.jq];} ''
     bash ${./group-test.sh}

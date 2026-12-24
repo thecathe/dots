@@ -1,4 +1,4 @@
-# niri-close-view's and niri-close-window's behaviour (modules/home/wm/niri/close-view.sh), built the way the module
+# niri-close-view's and niri-close-window's behaviour (features/niri/_home/niri/close-view.sh), built the way the module
 # builds it but with stand-ins for `niri` (a canned event stream and canned queries) and
 # `socat` (which records the burst of focus moves it is given), both from
 # checks/niri-close-view-stub.sh. A real build and run, but nothing touches a compositor:
@@ -7,13 +7,13 @@
   pkgs = inputs.nixpkgs.legacyPackages.x86_64-linux;
   stub = name:
     pkgs.writeShellScriptBin name (builtins.readFile ./niri-close-view-stub.sh);
-  script = import ../modules/home/wm/niri/close-view.nix {
+  script = import ../features/niri/_home/niri/close-view.nix {
     inherit pkgs;
     niri = stub "niri";
     socat = stub "socat";
     gaps = "12";
   };
-  closeWindow = import ../modules/home/wm/niri/close-window.nix {
+  closeWindow = import ../features/niri/_home/niri/close-window.nix {
     inherit pkgs;
     niri = stub "niri";
   };

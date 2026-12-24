@@ -70,7 +70,7 @@ if [ -n "$dots" ]; then
   if [ -d "$ref" ]; then
     # A checkout is read at a snapshot commit of its tracked files, never as a
     # working tree: dots' settings.json clean filter would otherwise let nix cache
-    # local content under a public commit's hash (see modules/home/rebuild).
+    # local content under a public commit's hash (see features/rebuild/_home).
     ref=$(dots-snapshot "$ref") || exit 1
   fi
   override+=(--override-input "$input" "$ref")

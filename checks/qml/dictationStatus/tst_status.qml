@@ -10,7 +10,7 @@ TestCase {
     visible: true
     when: windowShown
 
-    readonly property string pluginUrl: Qt.resolvedUrl("../../../modules/home/dank/plugins/dictationStatus/DictationStatus.qml")
+    readonly property string pluginUrl: Qt.resolvedUrl("../../../features/dank/_home/plugins/dictationStatus/DictationStatus.qml")
     readonly property var argv: ["/store/voxtype", "status", "--follow", "--format", "json"]
 
     // What voxtype prints for a state (the real binary's format, from its source and a run).

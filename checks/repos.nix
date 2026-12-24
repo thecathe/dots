@@ -19,22 +19,22 @@
 # makes a group record its kept member's pushed head, and pushes that.
 {inputs}: let
   pkgs = inputs.nixpkgs.legacyPackages.x86_64-linux;
-  withNestedOwners = import ../modules/home/repos/package.nix {
+  withNestedOwners = import ../features/repos/_home/package.nix {
     inherit pkgs;
     nestedOwners = ["q"];
   };
-  withBump = import ../modules/home/repos/package.nix {
+  withBump = import ../features/repos/_home/package.nix {
     inherit pkgs;
     bump = true;
     nestedOwners = ["q"];
   };
-  withExtra = import ../modules/home/repos/package.nix {
+  withExtra = import ../features/repos/_home/package.nix {
     inherit pkgs;
     # The build directory of a Nix sandbox, where the check makes it.
     extra."q/elsewhere" = "/build/elsewhere";
   };
-  repos = import ../modules/home/repos/package.nix {inherit pkgs;};
-  owned = import ../modules/home/repos/package.nix {
+  repos = import ../features/repos/_home/package.nix {inherit pkgs;};
+  owned = import ../features/repos/_home/package.nix {
     inherit pkgs;
     owners = ["q"];
   };

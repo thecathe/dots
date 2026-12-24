@@ -23,10 +23,16 @@
 ## structure
 
 - `./bin/` -> scripts
-- `./lib/` -> `mkNixos` / `mkHome`, the host constructors (exported as `lib`), and `options-doc.nix`, the options reference generator
-- `./modules/home/` -> home-manager modules (exported as `homeModules.default`)
-- `./modules/nixos/` -> NixOS modules (exported as `nixosModules.default`)
-- `./modules/shared/` -> lists both sides use (fonts, the unfree allow-list)
+- `./features/` -> one directory per feature (git, shell, dank, vscode, ...), each holding its NixOS and home-manager
+  modules together: `features/<name>/<name>.nix` is a flake-parts module, found by import-tree, that publishes them under
+  `flake.modules.nixos.<name>` / `flake.modules.homeManager.<name>`; the modules themselves, and anything else that is not
+  a flake-parts module, sit beside it under a name starting `_`. `features/flake/` holds the flake's own outputs: the
+  module sets hosts import (`homeModules.*`, `nixosModules.default`, built from `flake.modules`), the tools, the checks
+  and the templates
+- `./lib/` -> `mkNixos` / `mkHome`, the host constructors (exported as `lib`), the unfree allow-list, and
+  `options-doc.nix`, the options reference generator
+- `./modules/home/` -> only the files edited in place through the checkout (`dots.checkout`): DMS's settings and the
+  tracked zsh alias and directory files
 - `./.github/` -> the Action that publishes the options reference (workflow and script)
 - `./checks/` -> stand-ins for the flakes that consume dots, and the behaviour tests of the scripts (see "checks" below)
 - `./tools/` -> `check`, run by the flakes that consume dots (`nix run github:thecathe/dots#check`), and `check-each`, which runs this repository's own checks (`nix run .#check-each`)
@@ -62,12 +68,12 @@ An area imported on its own (for example `homeModules.shell`) is on, because imp
 still evaluates.
 
 Profiles bundle settings that are not areas of their own, behind `dots.profile.<name>.enable` (off by default;
-`modules/nixos/profiles`). `dots.profile.base` is what any NixOS machine here has: nix housekeeping, systemd-boot,
+`features/profiles/_nixos`). `dots.profile.base` is what any NixOS machine here has: nix housekeeping, systemd-boot,
 the dots user's account, NetworkManager, PipeWire, printing and a list of everyday tools. A single value a profile
 sets is a `mkDefault`, so a host's own assignment wins; a list (packages, groups) adds to the host's instead.
 Timezone, locale and keyboard stay with the host. `dots.profile.gnome` is the GNOME desktop with GDM, its portals and a
 trimmed set of its core apps (a whole second desktop next to niri, a fallback when the window manager does not start).
-The home set has profiles of the same names (`modules/home/profiles`), separate switches, since each set must work
+The home set has profiles of the same names (`features/profiles/_home`), separate switches, since each set must work
 without the other: home `base` (home-manager managing itself, fontconfig, the checkout's `bin` on PATH) home `gnome` (GNOME Shell extensions, a
 dark GTK theme) and home `office` (LibreOffice). `dots.profile.gaming` (NixOS) is Steam with gamescope and Proton-GE, gamemode,
 the Wine and Proton tools, Lutris and the nix-gaming cache, with Steam's server port open only while hosting; home `gaming` is

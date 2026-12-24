@@ -83,7 +83,7 @@
   # with a portal it evaluates; enabled without one it must be refused. It must
   # also register the handler for the sign-in's `globalprotectcallback:` link, or
   # the browser's final page does nothing.
-  globalprotectModule = "${dots}/modules/home/globalprotect";
+  globalprotectModule = "${dots}/features/globalprotect/_home.nix";
   globalprotectConsumer = let
     noPortalEvaluates = (builtins.tryEval (consumer [globalprotectModule {dots.globalprotect.enable = true;}])).success;
     modules = [
@@ -120,7 +120,7 @@
   # hotkey off (voxtype's default is on, and would grab every keyboard), let a
   # host replace any default, run the daemon as a user unit and add the niri bind
   # file; disabled, it must add nothing.
-  dictationModule = "${dots}/modules/home/dictation";
+  dictationModule = "${dots}/features/dictation/_home";
   dictationConsumer = let
     lib = inputs.nixpkgs.lib;
     on = (consumerConfig [dictationModule {dots.dictation.enable = true;}]).config;
@@ -188,7 +188,7 @@
   # that rewords one would otherwise silently turn the notification off.
   dictationLogLines = let
     lib = inputs.nixpkgs.lib;
-    lines = import "${dots}/modules/home/dictation/log-lines.nix";
+    lines = import "${dots}/features/dictation/_home/log-lines.nix";
     src = (consumerConfig [dictationModule {dots.dictation.enable = true;}]).config.dots.dictation.package.src;
   in
     pkgs.runCommand "consumer-dictation-log-lines" {} ''
@@ -205,7 +205,7 @@
   # and add one niri file: Flameshot on Print, niri's own selector on Shift+Print,
   # and a rule that floats pins (title fixed in Flameshot's source). A host can
   # move the keys and replace any default; disabled (it is on by default), the module adds nothing.
-  flameshotModule = "${dots}/modules/home/flameshot";
+  flameshotModule = "${dots}/features/flameshot/_home";
   flameshotConsumer = let
     lib = inputs.nixpkgs.lib;
     on = (consumerConfig [flameshotModule {dots.flameshot.enable = true;}]).config;
@@ -440,7 +440,7 @@
         touch $out
       '';
 
-  # The DMS bar indicator for dictation (modules/home/dank/dictation-status.nix) next
+  # The DMS bar indicator for dictation (features/dank/_home/dictation-status.nix) next
   # to the dictation module, with the DMS plugin options stood in for by a bare
   # attribute set (the real ones come from DMS's own home-manager module, which this
   # does not load). Enabled, the plugin must be installed and told to follow voxtype's
@@ -449,7 +449,7 @@
   # the widget in a bar, or the plugin would be installed and never drawn.
   dictationWidgetConsumer = let
     lib = inputs.nixpkgs.lib;
-    # Also the DMS area's own switch, which modules/home/dank/default.nix declares and
+    # Also the DMS area's own switch, which features/dank/_home/default.nix declares and
     # this file, imported alone, does not.
     dmsStub = {lib, ...}: {
       options.programs.dank-material-shell.plugins = lib.mkOption {
@@ -458,7 +458,7 @@
       };
       options.dots.dank.enable = lib.mkEnableOption "DMS" // {default = true;};
     };
-    widgetModule = "${dots}/modules/home/dank/dictation-status.nix";
+    widgetModule = "${dots}/features/dank/_home/dictation-status.nix";
     modulesOn = [dictationModule widgetModule dmsStub {dots.dictation.enable = true;}];
     on = (consumerConfig modulesOn).config;
     off = (consumerConfig [dictationModule widgetModule dmsStub]).config;
@@ -509,7 +509,7 @@
   # so the menu's wiring did not come with it.
   reposConsumer = let
     lib = inputs.nixpkgs.lib;
-    package = import "${dots}/modules/home/repos/package.nix";
+    package = import "${dots}/features/repos/_home/package.nix";
     root = "/home/consumer/Documents/git";
     args = {
       owners = ["me"];
@@ -570,10 +570,10 @@
   # one name are refused (across services, and across one service's actions), the
   # name and the limit are options, and the command is installed when, and only
   # when, there is an entry, unless switched off.
-  servicesModule = "${dots}/modules/home/services";
+  servicesModule = "${dots}/features/services/_home";
   servicesConsumer = let
     lib = inputs.nixpkgs.lib;
-    package = import "${dots}/modules/home/services/package.nix";
+    package = import "${dots}/features/services/_home/package.nix";
     entry = extra:
       {
         up = ["up"];

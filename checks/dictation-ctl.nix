@@ -1,4 +1,4 @@
-# The logic of `dictation-ctl supervise` (modules/home/dictation), run in the Nix sandbox
+# The logic of `dictation-ctl supervise` (features/dictation/_home), run in the Nix sandbox
 # against a stand-in for voxtype that models the daemon as it was measured with the real
 # binary. The real daemon, a virtual microphone and the built script together are tested by
 # hand (the rig in the devlog, dots/voice-dictation/phase3/); this one covers what that
@@ -7,7 +7,7 @@
 {inputs}: let
   pkgs = inputs.nixpkgs.legacyPackages.x86_64-linux;
   fakeVoxtype = pkgs.writeShellScriptBin "voxtype" (builtins.readFile ./dictation-ctl/fake-voxtype.sh);
-  ctl = pkgs.callPackage ../modules/home/dictation/session.nix {
+  ctl = pkgs.callPackage ../features/dictation/_home/session.nix {
     voxtype = fakeVoxtype;
     subdir = "dictation";
   };

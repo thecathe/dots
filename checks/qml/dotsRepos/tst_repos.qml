@@ -12,7 +12,7 @@ TestCase {
     visible: true
     when: windowShown
 
-    readonly property string pluginUrl: Qt.resolvedUrl("../../../modules/home/dank/plugins/dotsRepos/ReposMenu.qml")
+    readonly property string pluginUrl: Qt.resolvedUrl("../../../features/dank/_home/plugins/dotsRepos/ReposMenu.qml")
 
     readonly property var data: ({
         root: "/g",

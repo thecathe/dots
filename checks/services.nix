@@ -8,7 +8,7 @@
 # label, the options) is evaluated in consumer.nix (consumer-services).
 {inputs}: let
   pkgs = inputs.nixpkgs.legacyPackages.x86_64-linux;
-  services = import ../modules/home/services/package.nix {inherit pkgs;};
+  services = import ../features/services/_home/package.nix {inherit pkgs;};
 in {
   services = pkgs.runCommand "services-behaviour" {nativeBuildInputs = [services pkgs.jq];} ''
     bash ${./services-test.sh}

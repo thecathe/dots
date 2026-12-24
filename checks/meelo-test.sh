@@ -1,4 +1,4 @@
-# The files and scripts of dots.meelo (modules/nixos/media/meelo/package.nix)
+# The files and scripts of dots.meelo (features/media/_nixos/meelo/package.nix)
 # against stand-ins: what the compose wrapper resolves to with the real
 # docker-compose (no daemon needed: `config` only reads files), and when the
 # status script says "up". Needs COMPOSE, STATUS, DEPLOY, ENVDIR and STUB_LOG.

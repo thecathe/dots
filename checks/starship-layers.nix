@@ -1,4 +1,4 @@
-# The prompt's layer segments (modules/home/shell/starship-layers).
+# The prompt's layer segments (features/shell/_home/starship-layers).
 #
 #  - starship-layers: the behaviour (starship-layers-test.sh): real zsh processes run the
 #    hook, the real `starship prompt` draws from the config it picks, and the escape codes
@@ -12,7 +12,7 @@
   system = "x86_64-linux";
   lib = inputs.nixpkgs.lib;
   dots = inputs.self;
-  glyph = import ../modules/home/shell/starship-layers/glyph.nix {inherit lib;};
+  glyph = import ../features/shell/_home/starship-layers/glyph.nix {inherit lib;};
   pkgs = import inputs.nixpkgs {
     inherit system;
     config.allowUnfree = true;
