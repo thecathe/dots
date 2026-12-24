@@ -6,14 +6,9 @@
 # The forest's path is the host's too; epi holds no default, and neither does
 # this module.
 #
-# The note window, epi-window, comes from the host the same way. epi owns it
-# (its nvim config, its tests); dots owns only what is the desktop's: the
-# terminal it runs in, the niri rule that floats and docks it, and launcher
-# entries and niri keys for its two modes (Mod+N scratch, Mod+Shift+N tree).
-#
-# The web window, epi-window-web, is the same kind of thing: a WebKitGTK window
-# around epi's page (the launcher, the page and the epi they were built with are
-# one package, which the host supplies). dots owns the desktop's part of it: the
+# The note window, epi-window-web, comes from the host the same way: a WebKitGTK
+# window around epi's page (the launcher, the page and the epi they were built
+# with are one package). epi owns it; dots owns the desktop's part of it: the
 # niri rule that floats and docks it, a launcher entry, one key (Mod+E), and the
 # input method its environment names. That last is the host's choice and not
 # the window's: the window composes (a compose key, an IME) only when
@@ -26,19 +21,16 @@
 # services menu's "epi window" row (which also says whether it is running, and
 # starts it with no window shown), or a signal. A host that does not set the
 # option has the window as it was.
+#
+# The older nvim note window (epi-window, in kitty, on Mod+N and Mod+Shift+N) is
+# retired (epi's roadmap M2.9, 2026-12-24): its options are removed, and a host
+# that still sets one is told so by an assertion.
 {
   config,
   lib,
   ...
 }: let
   cfg = config.dots.epi;
-
-  # The window's app-id: kitty's --class sets it on Wayland. The forest is
-  # passed on the command line, not left to EPI_FOREST: the launcher that starts
-  # the window (DMS) may have been started before the variable was set, and then
-  # never has it (seen on 2026-12-04, after a rebuild without a re-login).
-  appId = "epi";
-  launch = mode: "kitty --class ${appId} -e epi-window ${mode} --forest ${cfg.forest}";
 
   # The web window's app-id, which the niri rule matches. It is passed to the
   # launcher explicitly, so that the rule and the window agree by construction
@@ -48,7 +40,10 @@
   webAppId = "dev.thecathe.epi";
   # The command as a list: `env VAR=...` first when the host names an input
   # method, so that the variable reaches the launcher from a niri key (spawn
-  # starts it without a shell) and from a launcher entry alike.
+  # starts it without a shell) and from a launcher entry alike. The forest is
+  # passed on the command line, not left to EPI_FOREST: the launcher that starts
+  # the window (DMS) may have been started before the variable was set, and then
+  # never has it (seen on 2026-12-04, after a rebuild without a re-login).
   webCommand =
     lib.optionals (cfg.web.gtkImModule != null) ["env" "GTK_IM_MODULE=${cfg.web.gtkImModule}"]
     ++ ["epi-window-web" "--app-id" webAppId "--forest" cfg.forest]
@@ -72,10 +67,6 @@
   # an included file are merged into the main `binds` block, where a second block
   # would be an error (as for dictation's). builtins.toFile, not pkgs.writeText:
   # the text names no store path, and the module stays free of pkgs.
-  bind = mode: key:
-    lib.optionalString (key != null) ''
-      ${"    "}${key} hotkey-overlay-title="epi: a note (${mode})" { spawn "kitty" "--class" "${appId}" "-e" "epi-window" "${mode}" "--forest" "${cfg.forest}"; }
-    '';
   # The web window's key. Without its package there is nothing to start.
   webBind = lib.optionalString webKey ''
     ${"    "}${cfg.web.key} hotkey-overlay-title="epi: a note (window)" { spawn ${webSpawn}; }
@@ -84,22 +75,20 @@
   webQuitBind = lib.optionalString webQuit ''
     ${"    "}${cfg.web.quitKey} hotkey-overlay-title="epi: end the window (resident)" { spawn ${quoted (webControl "--quit")}; }
   '';
-  # The nvim window's keys are bound only when its package is there, as before.
-  nvimKeys = cfg.window.package != null && (cfg.window.keys.scratch != null || cfg.window.keys.tree != null);
-  anyKey = nvimKeys || webKey || webQuit;
+  anyKey = webKey || webQuit;
   bindsFile = builtins.toFile "epi-binds.kdl" ''
-    // The epi note windows (modules/home/epi).
+    // The epi note window (modules/home/epi).
     binds {
-    ${lib.optionalString nvimKeys (bind "scratch" cfg.window.keys.scratch + bind "tree" cfg.window.keys.tree)}${webBind}${webQuitBind}}
+    ${webBind}${webQuitBind}}
   '';
-  entry = mode: what: {
-    name = "epi note (${mode})";
-    comment = what;
-    exec = launch mode;
-    terminal = false;
-    categories = ["Utility"];
-  };
+  retired = "The nvim note window is retired (epi's roadmap M2.9): epi no longer builds epi-window. The note window is dots.epi.web.";
 in {
+  imports = [
+    (lib.mkRemovedOptionModule ["dots" "epi" "window" "package"] retired)
+    (lib.mkRemovedOptionModule ["dots" "epi" "window" "keys" "scratch"] retired)
+    (lib.mkRemovedOptionModule ["dots" "epi" "window" "keys" "tree"] retired)
+  ];
+
   options.dots.epi = {
     enable = lib.mkEnableOption "the epi CLI, quick notes written into a forester forest";
 
@@ -125,36 +114,10 @@ in {
       '';
     };
 
-    window.package = lib.mkOption {
-      type = lib.types.nullOr lib.types.package;
-      default = null;
-      example = lib.literalExpression "inputs.epi.packages.\${pkgs.stdenv.hostPlatform.system}.epi-window";
-      description = ''
-        The epi-window package, the note window, supplied by the host like
-        `dots.epi.package`. When it is set, it is installed with a launcher
-        entry for each of its two modes ("epi note (scratch)" and "epi note
-        (tree)"), each running it in kitty with the app-id `epi`, and niri
-        floats that window and docks it to `dots.epi.window.side`.
-      '';
-    };
-
     window.side = lib.mkOption {
       type = lib.types.enum ["left" "right"];
       default = "right";
-      description = "The side of the screen niri docks the note windows to (the nvim window and the web window).";
-    };
-
-    window.keys = {
-      scratch = lib.mkOption {
-        type = lib.types.nullOr lib.types.str;
-        default = "Mod+N";
-        description = "The niri key that opens the note window in scratch mode; null for none.";
-      };
-      tree = lib.mkOption {
-        type = lib.types.nullOr lib.types.str;
-        default = "Mod+Shift+N";
-        description = "The niri key that opens the note window in tree mode; null for none.";
-      };
+      description = "The side of the screen niri docks the note window (dots.epi.web) to.";
     };
 
     web.package = lib.mkOption {
@@ -235,7 +198,7 @@ in {
       }
     ];
 
-    home.packages = lib.optional (cfg.package != null) cfg.package ++ lib.optional (cfg.window.package != null) cfg.window.package ++ lib.optional (cfg.web.package != null) cfg.web.package;
+    home.packages = lib.optional (cfg.package != null) cfg.package ++ lib.optional (cfg.web.package != null) cfg.web.package;
     home.sessionVariables = lib.optionalAttrs (cfg.forest != null) {EPI_FOREST = cfg.forest;};
     systemd.user.sessionVariables = lib.optionalAttrs (cfg.forest != null) {EPI_FOREST = cfg.forest;};
 
@@ -255,11 +218,7 @@ in {
     };
 
     xdg.desktopEntries =
-      lib.optionalAttrs (cfg.window.package != null) {
-        epi-scratch = entry "scratch" "Type a note; C-s captures it as a card";
-        epi-tree = entry "tree" "Write a new card as a forester tree; C-s saves it";
-      }
-      // lib.optionalAttrs (cfg.web.package != null) {
+      lib.optionalAttrs (cfg.web.package != null) {
         epi-web = {
           name = "epi note (window)";
           comment = "Type notes in a window: Enter keeps one and opens the next, Esc closes";
@@ -270,20 +229,9 @@ in {
       };
 
     # Floating, focused, a third of the width and nearly the full height, docked
-    # to one side with the layout's margin. The nvim window's rule matches its
-    # app-id `epi`, the web window's `dev.thecathe.epi` (both anchored, so
-    # that nothing else is caught).
-    wayland.windowManager.niri.extraConfig = lib.mkIf (cfg.window.package != null || cfg.web.package != null) ''
-      ${lib.optionalString (cfg.window.package != null) ''
-        window-rule {
-            match app-id=r#"^${appId}$"#
-            open-floating true
-            open-focused true
-            default-column-width { proportion 0.3; }
-            default-window-height { proportion 0.94; }
-            default-floating-position x=16 y=16 relative-to="top-${cfg.window.side}"
-        }
-      ''}
+    # to one side with the layout's margin. The rule matches the app-id
+    # `dev.thecathe.epi`, anchored, so that nothing else is caught.
+    wayland.windowManager.niri.extraConfig = lib.mkIf (cfg.web.package != null) ''
       ${lib.optionalString (cfg.web.package != null) ''
         window-rule {
             match app-id=r#"^${lib.replaceStrings ["."] ["\\."] webAppId}$"#
