@@ -18,28 +18,14 @@ in {
     nvim = home + "/nvim";
     stylix = home + "/stylix";
     shell = home + "/shell";
-    firefox = home + "/firefox";
     dictation = home + "/dictation";
     flameshot = home + "/flameshot";
     profiles = home + "/profiles";
   };
 
   flake.modules.nixos = {
-    media = nixos + "/media";
-    torrent = nixos + "/torrent";
-    waydroid = nixos + "/waydroid";
-    zsh = nixos + "/zsh.nix";
-    direnv = nixos + "/direnv.nix";
-    firefox = nixos + "/firefox.nix";
-    nautilus = nixos + "/nautilus.nix";
-    docker = nixos + "/docker.nix";
-    gpu-screen-recorder = nixos + "/gpu-screen-recorder.nix";
-    nix-ld = nixos + "/nix-ld.nix";
-    network-sharing = nixos + "/network-sharing.nix";
-    tailscale = nixos + "/tailscale.nix";
     stylix = nixos + "/stylix.nix";
     niri = nixos + "/niri.nix";
-    login-sessions = nixos + "/login-sessions.nix";
     profiles = nixos + "/profiles";
   };
 }

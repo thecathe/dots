@@ -1,4 +1,4 @@
-# dots.meelo (modules/nixos/media/meelo). Two things:
+# dots.meelo (features/media/_nixos/meelo). Two things:
 #
 #  - What the module makes of a NixOS configuration, evaluated (nothing built):
 #    off unless asked for, a clear refusal without Docker, a unit that nothing
@@ -70,7 +70,7 @@
     MEILI_MASTER_KEY=dummy
     API_KEYS=dummy
   '';
-  pieces = import ../modules/nixos/media/meelo/package.nix {
+  pieces = import ../features/media/_nixos/meelo/package.nix {
     inherit pkgs;
     version = "v3.13.2";
     directory = "${env}";

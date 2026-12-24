@@ -514,7 +514,7 @@ in {
     assert written "profiles-gnome-home" "a host's own package replaces home gnome's list instead of adding to it" (hasPackage "hello" homeOverridden.home.packages && hasPackage "adw-gtk3" homeOverridden.home.packages);
       pkgs.writeText "module-sets-profiles-gnome-home" (builtins.unsafeDiscardStringContext (gnomed.system.build.toplevel.drvPath + (homeDrv [dots.homeModules.default {dots.profile.gnome.enable = true;}])));
 
-  # dots.loginSessions (modules/nixos/login-sessions.nix): nothing at all when empty,
+  # dots.loginSessions (features/login-sessions/_nixos.nix): nothing at all when empty,
   # and an entry hands the session to the module instead of `defaultSession`.
   module-sets-login-sessions = let
     withSession =

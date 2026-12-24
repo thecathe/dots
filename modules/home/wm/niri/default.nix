@@ -5,7 +5,7 @@
   osConfig ? null,
   ...
 }: let
-  # GPU Screen Recorder is a NixOS-side opt-in (modules/nixos/gpu-screen-recorder.nix),
+  # GPU Screen Recorder is a NixOS-side opt-in (features/gpu-screen-recorder/_nixos.nix),
   # so the hosts that have it are the ones that get its key binds.
   gpuScreenRecorder = osConfig != null && (osConfig.dots.gpuScreenRecorder.enable or false);
 

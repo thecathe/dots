@@ -134,7 +134,7 @@ in {
         Settings of the UI (keys of ~/.config/gpu-screen-recorder/config_ui, as
         that file spells them) to set to these values each time the service
         starts. Everything else stays whatever the UI saved. See pinScript in
-        modules/nixos/gpu-screen-recorder.nix for the limits: nothing is set
+        features/gpu-screen-recorder/_nixos.nix for the limits: nothing is set
         before the UI has written the file once, and a key that repeats (audio
         tracks) cannot be set.
       '';
