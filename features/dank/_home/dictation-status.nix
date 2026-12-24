@@ -22,7 +22,7 @@
   # module sets it (180); voxtype's own default (60) is the fallback if it is imported alone.
   maxDurationSecs = lib.attrByPath ["audio" "max_duration_secs"] 60 cfg.settings;
 in {
-  config = lib.mkIf (options.dots ? dictation) {
+  config = lib.mkIf ((options.dots or {}) ? dictation) {
     programs.dank-material-shell.plugins.dictationStatus = {
       enable = true;
       src = ./plugins/dictationStatus;

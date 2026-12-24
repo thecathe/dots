@@ -7,11 +7,14 @@
 # The defaults are plain files: the palette in _palette.nix, the fonts in _fonts.nix, and the
 # prompt's own palette in _starship-palette.nix (which the shell feature reads). The generated
 # theme files come from _templates/ and _gnome-shell/.
-#
-# The modules are plain files beside this one (import-tree skips a path with a
-# component starting `_`), published by path: a path is also what dedupes a module
-# that other features import.
 {
-  flake.modules.nixos.theme = ./_nixos.nix;
-  flake.modules.homeManager.theme = ./_home.nix;
+  features.home.theme = {
+    description = "One palette and font list, applied to Qt, kitty, tmux, X resources, Firefox and DankCalendar.";
+    modules = [./_home.nix];
+  };
+
+  features.nixos.theme = {
+    description = "One palette and font list, applied to the console, Qt and the login screen.";
+    modules = [./_nixos.nix];
+  };
 }

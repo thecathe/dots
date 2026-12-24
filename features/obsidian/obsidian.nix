@@ -1,8 +1,7 @@
 # obsidian: Obsidian.
-#
-# The modules are plain files beside this one (import-tree skips a path with a
-# component starting `_`), published by path: a path is also what dedupes a module
-# that other features import.
 {
-  flake.modules.homeManager.obsidian = ./_home.nix;
+  features.home.obsidian = {
+    description = "Obsidian.";
+    modules = [./_home.nix];
+  };
 }

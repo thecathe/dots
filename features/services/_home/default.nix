@@ -111,20 +111,24 @@ in {
     };
   };
 
-  config = lib.mkIf cfg.enable {
-    assertions =
-      [
-        {
-          assertion = duplicates serviceNames == [];
-          message = "dots.services: ids and short names must be different from each other, but these are used twice: ${lib.concatStringsSep ", " (duplicates serviceNames)}";
-        }
-      ]
-      ++ lib.mapAttrsToList (_: s: {
-        assertion = duplicates (lib.concatMap namesOf s.actions) == [];
-        message = "dots.services.${s.id}.actions: ids and short names must be different from each other, but these are used twice: ${lib.concatStringsSep ", " (duplicates (lib.concatMap namesOf s.actions))}";
-      })
-      services;
+  config = lib.mkMerge [
+    # The commands of the entries themselves (features/services/_shared.nix).
+    {home.packages = config.dots.servicesPackages;}
+    (lib.mkIf cfg.enable {
+      assertions =
+        [
+          {
+            assertion = duplicates serviceNames == [];
+            message = "dots.services: ids and short names must be different from each other, but these are used twice: ${lib.concatStringsSep ", " (duplicates serviceNames)}";
+          }
+        ]
+        ++ lib.mapAttrsToList (_: s: {
+          assertion = duplicates (lib.concatMap namesOf s.actions) == [];
+          message = "dots.services.${s.id}.actions: ids and short names must be different from each other, but these are used twice: ${lib.concatStringsSep ", " (duplicates (lib.concatMap namesOf s.actions))}";
+        })
+        services;
 
-    home.packages = [cfg.package];
-  };
+      home.packages = [cfg.package];
+    })
+  ];
 }

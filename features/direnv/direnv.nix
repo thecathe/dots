@@ -1,8 +1,7 @@
 # direnv: direnv with nix-direnv.
-#
-# The modules are plain files beside this one (import-tree skips a path with a
-# component starting `_`), published by path: a path is also what dedupes a module
-# that other features import.
 {
-  flake.modules.nixos.direnv = ./_nixos.nix;
+  features.nixos.direnv = {
+    description = "direnv with nix-direnv.";
+    modules = [./_nixos.nix];
+  };
 }

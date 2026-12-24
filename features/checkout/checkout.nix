@@ -1,9 +1,8 @@
 # checkout: dots.checkout, where the mutable working copy of dots is. Imported by the
 # features that write into it.
-#
-# The modules are plain files beside this one (import-tree skips a path with a
-# component starting `_`), published by path: a path is also what dedupes a module
-# that other features import.
 {
-  flake.modules.homeManager.checkout = ./_home.nix;
+  features.home.checkout = {
+    description = "Where the working copy of dots is (`dots.checkout`), for the features that read or write files in it.";
+    modules = [./_home.nix];
+  };
 }

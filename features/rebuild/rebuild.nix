@@ -1,9 +1,8 @@
 # rebuild: the `rebuild` and `rebuild-pinned` aliases, for a machine built from a
 # hosts flake.
-#
-# The modules are plain files beside this one (import-tree skips a path with a
-# component starting `_`), published by path: a path is also what dedupes a module
-# that other features import.
 {
-  flake.modules.homeManager.rebuild = ./_home;
+  features.home.rebuild = {
+    description = "The `rebuild` and `rebuild-pinned` aliases, which switch this machine from its hosts flake. The host sets `dots.rebuild`.";
+    modules = [./_home];
+  };
 }

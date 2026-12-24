@@ -9,7 +9,7 @@
 }: let
   inherit (lib) mkDefault;
 in {
-  imports = [../../../features/checkout/_home.nix];
+  imports = [../checkout/_home.nix];
 
   config = {
     programs.home-manager.enable = mkDefault true;

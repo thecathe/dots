@@ -162,7 +162,7 @@ in {
       })
 
       # DankCalendar's colours, as a custom theme file (its module exists only where the dcal
-      # flake's home-manager module is imported, which dots.homeModules.default does).
+      # flake's home-manager module is imported, which the dank feature does).
       #
       # This writes ui-settings.json as a read-only file, as stylix did, so the app cannot keep its
       # own preferences there (features/dank/_home/calendar.nix left it unset for that reason).

@@ -2,10 +2,24 @@
 # (curated menu, services and repositories menus, the dictation indicator), search,
 # calendar and display profiles. Its settings files stay in modules/home/dank/, where
 # DMS edits them through the checkout (dots.checkout).
-#
-# The modules are plain files beside this one (import-tree skips a path with a
-# component starting `_`), published by path: a path is also what dedupes a module
-# that other features import.
-{
-  flake.modules.homeManager.dank = ./_home;
+{inputs, ...}: {
+  features.home.dank = {
+    description = "DankMaterialShell with its menus and settings handling.";
+    modules = [
+      inputs.dms.homeModules.dank-material-shell
+      inputs.dms-plugin-registry.homeModules.default
+      inputs.danksearch.homeModules.default
+      inputs.dcal.homeModules.default
+      ./_home
+    ];
+    needs = ["services"];
+  };
+
+  features.nixos.dank = {
+    description = "The system half of DankMaterialShell: the upstream modules alone.";
+    modules = [
+      inputs.dms.nixosModules.dank-material-shell
+      inputs.dms-plugin-registry.nixosModules.default
+    ];
+  };
 }

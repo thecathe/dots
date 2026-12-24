@@ -1,7 +1,7 @@
 # The `gnome` profile: the GNOME desktop with GDM, its portals and a trimmed set of
 # its core apps. A whole second desktop next to niri, so that a machine still has a
 # working session when the window manager does not start. Its home-manager half
-# (extensions, GTK theme) is the home `gnome` profile (features/profiles/_home).
+# (extensions, GTK theme) is the home `gnome` feature (_home.nix).
 #
 # Not here: the default terminal (`xdg.terminal-exec`), which niri's session uses
 # as well.

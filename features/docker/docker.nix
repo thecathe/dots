@@ -1,8 +1,8 @@
 # docker: Docker, opt-in (membership of the docker group is root-equivalent).
-#
-# The modules are plain files beside this one (import-tree skips a path with a
-# component starting `_`), published by path: a path is also what dedupes a module
-# that other features import.
 {
-  flake.modules.nixos.docker = ./_nixos.nix;
+  features.nixos.docker = {
+    description = "Docker, with the user in the docker group. Membership of it is root-equivalent: anyone in it can start a privileged container.";
+    modules = [./_nixos.nix];
+    needs = ["identity"];
+  };
 }

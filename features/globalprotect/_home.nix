@@ -15,7 +15,7 @@
 # nixpkgs no longer has a NixOS module for GlobalProtect (services.globalprotect
 # was removed), and none is needed: this is a home-manager module with no system
 # part, so it works the same on NixOS, on Ubuntu with standalone home-manager,
-# and in a second user's own flake (homeModules.globalprotect, or import this
+# and in a second user's own flake (features.home.globalprotect, or import this
 # directory by path).
 #
 # `up` asks for your sudo password (gpclient needs root for the tunnel), opens
