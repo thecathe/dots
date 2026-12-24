@@ -22,15 +22,32 @@
 # starts it with no window shown), or a signal. A host that does not set the
 # option has the window as it was.
 #
+# epi's own settings (colours, font, the page's lines and words) are dots.epi.settings,
+# written to ~/.config/epi/config.toml and checked by `epi config check` when
+# built; the window's width is among them, though niri's rule is what reads it.
+#
 # The older nvim note window (epi-window, in kitty, on Mod+N and Mod+Shift+N) is
 # retired (epi's roadmap M2.9, 2026-12-24): its options are removed, and a host
 # that still sets one is told so by an assertion.
 {
   config,
   lib,
+  pkgs,
   ...
 }: let
   cfg = config.dots.epi;
+  toml = pkgs.formats.toml {};
+
+  # epi's settings file, checked by the epi it is for: a mistake (a name that is not a setting, a colour that is not one)
+  # stops the build with epi's own message, where the window would only name it in its header. It needs an epi with
+  # `epi config` (2026-12-24, roadmap P3).
+  settingsFile = let
+    file = toml.generate "epi-config.toml" cfg.settings;
+  in
+    pkgs.runCommand "epi-config.toml" {nativeBuildInputs = [cfg.package];} ''
+      epi config check ${file}
+      cp ${file} $out
+    '';
 
   # The web window's app-id, which the niri rule matches. It is passed to the
   # launcher explicitly, so that the rule and the window agree by construction
@@ -66,7 +83,7 @@
   # The keys, in a binds file of their own that niri's config includes: binds in
   # an included file are merged into the main `binds` block, where a second block
   # would be an error (as for dictation's). builtins.toFile, not pkgs.writeText:
-  # the text names no store path, and the module stays free of pkgs.
+  # the text names no store path.
   # The web window's key. Without its package there is nothing to start.
   webBind = lib.optionalString webKey ''
     ${"    "}${cfg.web.key} hotkey-overlay-title="epi: a note (window)" { spawn ${webSpawn}; }
@@ -87,6 +104,7 @@ in {
     (lib.mkRemovedOptionModule ["dots" "epi" "window" "package"] retired)
     (lib.mkRemovedOptionModule ["dots" "epi" "window" "keys" "scratch"] retired)
     (lib.mkRemovedOptionModule ["dots" "epi" "window" "keys" "tree"] retired)
+    (lib.mkRenamedOptionModule ["dots" "epi" "web" "width"] ["dots" "epi" "settings" "window" "width"])
   ];
 
   options.dots.epi = {
@@ -111,6 +129,39 @@ in {
         `epi init`. It is set as `EPI_FOREST` for login shells and for the
         systemd user session, so that a program the compositor starts outside
         any shell sees it too.
+      '';
+    };
+
+    settings = lib.mkOption {
+      type = lib.types.submodule {
+        freeformType = toml.type;
+        options.window.width = lib.mkOption {
+          type = lib.types.float;
+          default = 0.3333;
+          description = ''
+            The width of the note window as a proportion of the output's (a
+            third by default). It is niri's, not epi's: dots writes niri's
+            window rule from it, and epi only checks it.
+          '';
+        };
+      };
+      default = {};
+      example = lib.literalExpression ''
+        {
+          scheme = "dark";
+          colours.dark.accent = "#78b8a4";
+          font = { family = "Iosevka, monospace"; size = 16; };
+          footer.format = "{stack} {at}/{n}{new}";
+          words.stack = "pile";
+        }
+      '';
+      description = ''
+        epi's settings, written to ~/.config/epi/config.toml: the colours,
+        light and dark, the font, the footer's and the header's lines and the
+        words the page uses (`epi config` lists every setting with its
+        default; devlog epi/configuration.md). The file is checked with
+        `epi config check` when it is built, so a mistake stops the rebuild
+        with epi's message. The window reads it each time it is shown.
       '';
     };
 
@@ -163,12 +214,6 @@ in {
       description = "The niri key that ends a resident web window for real; null for none. Bound only with `dots.epi.web.resident`.";
     };
 
-    web.width = lib.mkOption {
-      type = lib.types.float;
-      default = 0.3333;
-      description = "The width of the web window as a proportion of the output's width (a third by default).";
-    };
-
     web.gtkImModule = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
@@ -199,6 +244,7 @@ in {
     ];
 
     home.packages = lib.optional (cfg.package != null) cfg.package ++ lib.optional (cfg.web.package != null) cfg.web.package;
+    xdg.configFile."epi/config.toml" = lib.mkIf (cfg.package != null) {source = settingsFile;};
     home.sessionVariables = lib.optionalAttrs (cfg.forest != null) {EPI_FOREST = cfg.forest;};
     systemd.user.sessionVariables = lib.optionalAttrs (cfg.forest != null) {EPI_FOREST = cfg.forest;};
 
@@ -236,7 +282,7 @@ in {
             match app-id=r#"^${lib.replaceStrings ["."] ["\\."] webAppId}$"#
             open-floating true
             open-focused true
-            default-column-width { proportion ${toString cfg.web.width}; }
+            default-column-width { proportion ${toString cfg.settings.window.width}; }
             default-window-height { proportion 0.94; }
             default-floating-position x=16 y=16 relative-to="top-${cfg.window.side}"
         }
