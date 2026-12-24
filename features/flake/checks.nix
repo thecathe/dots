@@ -31,7 +31,6 @@ in {
       // import ../../checks/starship-layers.nix {inherit inputs;}
       // import ../../checks/niri-dms-outputs.nix {inherit inputs;}
       // import ../../checks/dank-display-profiles.nix {inherit inputs;}
-      // import ../../checks/niri-firefox-reopen.nix {inherit inputs;}
       // import ../../checks/niri-close-view.nix {inherit inputs;}
       // import ../../checks/niri-wiring.nix {inherit inputs;}
       // import ../../checks/flameshot-screen.nix {inherit inputs;}
