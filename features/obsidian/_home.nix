@@ -3,9 +3,7 @@
   lib,
   ...
 }: {
-  options.dots.obsidian.enable = lib.mkEnableOption "Obsidian";
-
-  config = lib.mkIf config.dots.obsidian.enable {
+  config = {
     programs.obsidian = {
       enable = true;
     };

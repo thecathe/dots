@@ -20,7 +20,7 @@
     # One entry at a time, so that setting a single colour keeps the rest.
     {dots.shell.starship.palette = lib.mapAttrs (_: lib.mkDefault) (import ../../theme/_starship-palette.nix);}
 
-    (lib.mkIf config.dots.shell.enable {
+    {
       programs.starship = {
         enable = true;
         enableZshIntegration = true;
@@ -48,6 +48,6 @@
           };
         };
       };
-    })
+    }
   ];
 }

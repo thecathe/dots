@@ -4,9 +4,7 @@
   pkgs,
   ...
 }: {
-  options.dots.waydroid.enable = lib.mkEnableOption "Waydroid, Android in a container (started by hand)";
-
-  config = lib.mkIf config.dots.waydroid.enable {
+  config = {
     virtualisation.waydroid = {
       enable = true;
       package = pkgs.waydroid-nftables;

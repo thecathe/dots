@@ -9,9 +9,7 @@
   pkgs,
   ...
 }: {
-  options.dots.terminfo.enable = lib.mkEnableOption "kitty's terminfo for every user, root included" // {default = true;};
-
-  config = lib.mkIf config.dots.terminfo.enable {
+  config = {
     environment.systemPackages = [pkgs.kitty.terminfo];
   };
 }

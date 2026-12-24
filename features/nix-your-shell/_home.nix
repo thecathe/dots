@@ -9,9 +9,7 @@
   lib,
   ...
 }: {
-  options.dots.nixYourShell.enable = lib.mkEnableOption "nix-your-shell, which keeps zsh inside nix-shell and nix develop" // {default = true;};
-
-  config = lib.mkIf config.dots.nixYourShell.enable {
+  config = {
     programs.nix-your-shell.enable = true;
   };
 }

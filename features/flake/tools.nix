@@ -1,6 +1,12 @@
 # The formatter, the tools a consumer runs (`check`, `check-each`) and the
 # options reference.
-{inputs, ...}: {
+{
+  config,
+  inputs,
+  ...
+}: let
+  inherit (config) features;
+in {
   perSystem = {pkgs, ...}: let
     checkTool = import ../../tools/check/package.nix {inherit pkgs;};
     checkEachTool = import ../../tools/check-each/package.nix {inherit pkgs;};
@@ -12,7 +18,7 @@
       # The generated reference for the `dots.*` options (lib/options-doc.nix). The
       # GitHub Action in .github/workflows builds it on every push to `main` and
       # publishes the pages to the `options-reference` branch.
-      options-reference = (import ../../lib/options-doc.nix {inherit inputs;}).reference;
+      options-reference = (import ../../lib/options-doc.nix {inherit inputs features;}).reference;
       # Evaluates every machine of a flake that consumes dots, against a local dots
       # if given (tools/check/check.sh): `nix run github:thecathe/dots#check -- --help`.
       check = checkTool;

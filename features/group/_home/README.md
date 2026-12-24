@@ -7,7 +7,7 @@ tool for them, a wrapper over git's own submodule machinery, so that `git submod
 needed by hand. `repos` (the module next door) lists, pulls and pushes what is checked out; `group` calls it for the
 whole-group actions.
 
-Enable it with `dots.group.enable = true`; `group --help` is the short reference, the header of `group.sh` the long one.
+Import the `group` feature; `group --help` is the short reference, the header of `group.sh` the long one.
 
 ## What a group holds
 

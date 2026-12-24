@@ -3,11 +3,11 @@
   lib,
   ...
 }: {
-  config = lib.mkIf config.dots.dank.enable {
+  config = {
     # DankCalendar (dcal): calendar app + background sync daemon (tray icon,
     # event reminders) for Local/Google/Microsoft/CalDAV/iCloud calendars.
-    # Module comes from the dcal flake input (homeModules.default, wired in
-    # flake.nix); the service is `dcal run --session --hidden`, i.e. it starts
+    # Module comes from the dcal flake input (homeModules.default, imported in
+    # dank.nix); the service is `dcal run --session --hidden`, i.e. it starts
     # to the tray and closing the window only hides it.
     #
     # Accounts are added interactively and are not declarative:

@@ -1,14 +1,9 @@
-# The exported module sets, `homeModules.default` and `nixosModules.default`,
-# imported into a plain configuration: a bare `homeManagerConfiguration` and a
-# bare `nixosSystem`, none of the constructors in lib/hosts.nix, and no upstream
-# module added by hand. The README says "a host imports dots.homeModules.default";
-# this is what proves that sentence. Before the sets imported the upstream
-# modules whose options they set (DankMaterialShell, its plugin registry,
-# DankSearch, DankCalendar, and then stylix) it was true only through `mkNixos` and
-# `mkHome`, and nothing noticed, because every host used them.
+# What a feature's options do, for the features whose options are worth a check: the
+# checkout's place, `rebuild`, `epi`, `base`, `gnome`, `gaming`, `office`, the login
+# sessions, and the option names that moved. Every feature is imported into a plain
+# configuration (checks/features.nix is the one that goes through all of them).
 #
-# Only derivation paths are computed (written to a file, nothing is built), so
-# `nix flake check` stays cheap.
+# Only derivation paths are computed, and the odd small file read back, so this stays cheap.
 {inputs}: let
   system = "x86_64-linux";
   lib = inputs.nixpkgs.lib;
@@ -20,7 +15,8 @@
     config.allowUnfree = true;
   };
 
-  base = {
+  # Not called `base`: a local name beats one that `with dots.features.home` brings.
+  consumer = {
     home.username = "consumer";
     home.homeDirectory = "/home/consumer";
     home.stateVersion = "25.11";
@@ -29,7 +25,7 @@
   homeEval = modules:
     inputs.home-manager.lib.homeManagerConfiguration {
       inherit pkgs;
-      modules = [base] ++ modules;
+      modules = [consumer] ++ modules;
     };
   home = modules: (homeEval modules).config;
   homeDrv = modules: (homeEval modules).activationPackage.drvPath;
@@ -39,8 +35,9 @@
       inherit system;
       modules =
         [
+          # Only where a feature declares it.
+          ({options, ...}: {config = lib.optionalAttrs (options ? dots && options.dots ? user) {dots.user.name = "consumer";};})
           {
-            dots.user.name = "consumer";
             nixpkgs.config.allowUnfree = true;
             system.stateVersion = "25.11";
             fileSystems."/" = {
@@ -53,111 +50,29 @@
         ++ modules;
     };
 
-  alone = home [dots.homeModules.default];
-  withAreas = home [dots.homeModules.default dots.homeModules.shell dots.homeModules.vscode];
-  nixosAlone = nixos [dots.nixosModules.default];
-  nixosTwice = nixos [dots.nixosModules.default dots.nixosModules.default];
+  homeFeatures = dots.features.home;
+  nixosFeatures = dots.features.nixos;
+  # What the author's machines share.
+  homeShared = with homeFeatures; [base desktop dev];
+  alone = home homeShared;
+
+  hasPackage = name: pkgsList: lib.any (p: lib.getName p == name) pkgsList;
 
   # Named so that the failing assert says which one it was.
   written = name: text: assertion:
-    lib.assertMsg assertion "module-sets-${name}: ${text}";
-
-  # ---- the switches ------------------------------------------------------------
-  # Every area of a set has a `dots.<area>.enable`. For each: what is true of a
-  # configuration when the area is on and false when it is off. Cheap to read (no
-  # derivation is evaluated), and each one is something a host would notice. Three
-  # lists, so that a new switch has to be added to one of them:
-  #  - the Areas: on by default, and turning one off removes what it adds;
-  #  - the OffByDefault areas (personal, or reaching beyond the machine): off in a
-  #    plain import, and turning one on adds what it adds;
-  #  - the OptIn areas, off by default as well, which have checks of their own
-  #    (servicesCli is on only where there is a dots.services entry: consumer-services).
-  hasPackage = name: pkgsList: lib.any (p: lib.getName p == name) pkgsList;
-  homeAreas = {
-    dank = c: c.programs.dank-material-shell.enable;
-    firefox = c: c.programs.firefox.enable;
-    git = c: c.programs.git.enable;
-    navi = c: c.programs.navi.enable;
-    nvim = c: c.programs.neovim.enable;
-    shell = c: c.programs.zsh.enable;
-    zathura = c: c.programs.zathura.enable;
-    nixYourShell = c: c.programs.nix-your-shell.enable;
-    niri = c: c.wayland.windowManager.niri.enable;
-    flameshot = c: c.systemd.user.services ? flameshot;
-    opam = c: c.home.activation ? opamGlobalSwitch;
-    theme = c: c.xresources.properties ? "*color0";
-    terminfo = c: c.home.file ? ".terminfo";
-    latex = c: hasPackage "tectonic-wrapped" c.home.packages;
-    music = c: hasPackage "playerctl" c.home.packages;
-    wallpaper = c: hasPackage "bing-wallpaper-pin" c.home.packages;
-    packages = c: hasPackage "wget" c.home.packages;
-  };
-  homeOffByDefault = {
-    obsidian = c: c.programs.obsidian.enable;
-  };
-  homeOptIn = ["vscode" "dictation" "globalprotect" "repos" "group" "rebuild" "servicesCli" "epi" "appvol"];
-
-  nixosAreas = {
-    direnv = c: c.programs.direnv.enable;
-    firefox = c: c.programs.firefox.enable;
-    # Look for a font only dots' list has.
-    fonts = c: lib.any (p: lib.hasInfix "mononoki" (toString p)) c.fonts.packages;
-    git = c: c.programs.git.enable;
-    nautilus = c: c.services.gvfs.enable;
-    nixLd = c: c.programs.nix-ld.enable;
-    niri = c: c.programs.niri.enable;
-    theme = c: c.console.colors != [];
-    terminfo = c: lib.any (p: lib.hasInfix "-kitty-" (toString p) && lib.hasSuffix "-terminfo" (toString p)) c.environment.systemPackages;
-    vscode = c: hasPackage "vscode" c.environment.systemPackages;
-    zsh = c: c.programs.zsh.enable;
-  };
-  nixosOffByDefault = {
-    media = c: hasPackage "strawberry" c.environment.systemPackages;
-    tailscale = c: c.services.tailscale.enable;
-  };
-  nixosOptIn = ["docker" "gpuScreenRecorder" "immich" "meelo" "samba" "torrent" "waydroid"];
-
-  # The names of the `dots.<x>.enable` options a configuration declares.
-  switchNames = options: lib.attrNames (lib.filterAttrs (_: v: builtins.isAttrs v && (v.enable._type or "") == "option") options.dots);
-  homeSwitches = switchNames (homeEval [dots.homeModules.default]).options;
-  nixosSwitches = switchNames nixosAlone.options;
-
-  off = areas: lib.genAttrs (lib.attrNames areas) (_: {enable = false;});
-  failing = areas: configOf: lib.filter (a: !(areas.${a} (configOf a))) (lib.attrNames areas);
-  failingOff = areas: configOf: lib.filter (a: areas.${a} (configOf a)) (lib.attrNames areas);
+    lib.assertMsg assertion "features-${name}: ${text}";
 in {
-  module-sets-home =
-    assert written "home" "DankMaterialShell is not enabled by dots.homeModules.default" alone.programs.dank-material-shell.enable;
-    assert written "home" "the DMS plugins dots installs are not there" (alone.programs.dank-material-shell.plugins ? dotsServices);
-    # The set is keyed, so importing it again must change nothing at all.
-    assert written "home" "importing the set twice changes the configuration" (homeDrv [dots.homeModules.default dots.homeModules.default] == homeDrv [dots.homeModules.default]);
-    assert written "home" "importing the set together with the area modules fails or loses the VS Code option" (withAreas.dots.vscode.enable);
-      pkgs.writeText "module-sets-home-evaluates" (builtins.unsafeDiscardStringContext (
-        homeDrv [dots.homeModules.default]
-        + homeDrv [dots.homeModules.default dots.homeModules.shell dots.homeModules.vscode]
-      ));
-
-  module-sets-nixos = assert written "nixos" "importing the set twice changes the system" (nixosTwice.config.system.build.toplevel.drvPath == nixosAlone.config.system.build.toplevel.drvPath);
-    pkgs.writeText "module-sets-nixos-evaluates" (builtins.unsafeDiscardStringContext (
-      nixosAlone.config.system.build.toplevel.drvPath
-    ));
-
   # dots.checkout is the one place that says where the working copy is: moving it
   # must move every module that reads or writes a file in it, and none may keep the
   # default location (or a bare $HOME/dots) written out by hand. Scripts are read
   # back from the store (a few bytes each), so what is checked is what would run.
-  module-sets-checkout = let
-    moved = home [
-      dots.homeModules.default
-      {
-        dots.checkout = "/srv/dots";
-      }
-    ];
+  features-checkout = let
+    moved = home (homeShared ++ [{dots.checkout = "/srv/dots";}]);
     stale = text: lib.hasInfix "/home/consumer/dots" text || lib.hasInfix "$HOME/dots" text || lib.hasInfix "%h/dots" text || lib.hasInfix "~/dots" text;
     script = drv: builtins.readFile (toString drv);
     execStart = svc: lib.head (lib.toList svc.Service.ExecStart);
     pkgScript = name: let
-      p = lib.findFirst (p: lib.getName p == name) (throw "module-sets-checkout: no package ${name}") moved.home.packages;
+      p = lib.findFirst (p: lib.getName p == name) (throw "features-checkout: no package ${name}") moved.home.packages;
     in
       builtins.readFile "${p}/bin/${name}";
     texts = {
@@ -176,85 +91,53 @@ in {
     assert written "checkout" "the default is not the home directory's dots" (alone.dots.checkout == "/home/consumer/dots");
     assert written "checkout" "these still spell the default location by hand: ${toString (lib.attrNames leftovers)}" (leftovers == {});
     assert written "checkout" "these ignore dots.checkout: ${toString (lib.attrNames movedAll)}" (movedAll == {});
-      pkgs.writeText "module-sets-checkout-evaluates" "ok";
+      pkgs.writeText "features-checkout-evaluates" "ok";
 
-  # Every area has a working switch: it is on by default, turning it off removes what
-  # the area adds, no other area notices, and a configuration with every switch off
-  # still evaluates. And a switch nobody tested (or a test for a switch that is gone)
-  # fails here, so the lists above cannot drift from the options.
-  module-sets-gates = let
-    sortNames = names: lib.sort lib.lessThan names;
-    homeOff = a: home [dots.homeModules.default {dots.${a}.enable = false;}];
-    nixosOff = a: (nixos [dots.nixosModules.default {dots.${a}.enable = false;}]).config;
-    homeOn = a: home [dots.homeModules.default {dots.${a}.enable = true;}];
-    nixosOn = a: (nixos [dots.nixosModules.default {dots.${a}.enable = true;}]).config;
-    on = areas: lib.genAttrs (lib.attrNames areas) (_: {enable = true;});
-    names = xs: toString xs;
-    homeCovered = sortNames (lib.attrNames homeAreas ++ lib.attrNames homeOffByDefault ++ homeOptIn);
-    nixosCovered = sortNames (lib.attrNames nixosAreas ++ lib.attrNames nixosOffByDefault ++ nixosOptIn);
-  in
-    assert written "gates" "the home switches are ${names homeSwitches}, the tests and opt-ins cover ${names homeCovered}" (homeSwitches == homeCovered);
-    assert written "gates" "the NixOS switches are ${names nixosSwitches}, the tests and opt-ins cover ${names nixosCovered}" (nixosSwitches == nixosCovered);
-    assert written "gates" "these home areas are not on by default: ${names (failing homeAreas (_: alone))}" (failing homeAreas (_: alone) == []);
-    assert written "gates" "these NixOS areas are not on by default: ${names (failing nixosAreas (_: nixosAlone.config))}" (failing nixosAreas (_: nixosAlone.config) == []);
-    assert written "gates" "these home areas are on by default, but are meant to be off: ${names (failingOff homeOffByDefault (_: alone))}" (failingOff homeOffByDefault (_: alone) == []);
-    assert written "gates" "these NixOS areas are on by default, but are meant to be off: ${names (failingOff nixosOffByDefault (_: nixosAlone.config))}" (failingOff nixosOffByDefault (_: nixosAlone.config) == []);
-    assert written "gates" "turning these home areas off changes nothing: ${names (failingOff homeAreas homeOff)}" (failingOff homeAreas homeOff == []);
-    assert written "gates" "turning these NixOS areas off changes nothing: ${names (failingOff nixosAreas nixosOff)}" (failingOff nixosAreas nixosOff == []);
-    assert written "gates" "turning these home areas on changes nothing: ${names (failing homeOffByDefault homeOn)}" (failing homeOffByDefault homeOn == []);
-    assert written "gates" "turning these NixOS areas on changes nothing: ${names (failing nixosOffByDefault nixosOn)}" (failing nixosOffByDefault nixosOn == []);
-      pkgs.writeText "module-sets-gates-evaluate" (builtins.unsafeDiscardStringContext (
-        homeDrv [dots.homeModules.default {dots = off homeAreas;}]
-        + homeDrv [dots.homeModules.default {dots = on homeOffByDefault;}]
-        + (nixos [dots.nixosModules.default {dots = off nixosAreas;}]).config.system.build.toplevel.drvPath
-        + (nixos [dots.nixosModules.default {dots = on nixosOffByDefault;}]).config.system.build.toplevel.drvPath
-      ));
-
-  # dots.rebuild, the opt-in `rebuild` aliases: off, they are absent; on, `rebuild`
+  # The `rebuild` aliases: not imported, they are absent; imported, `rebuild`
   # snapshots the configured dots checkout before it builds (never inline, see the
   # module), overrides the named input with it and any localInputs, and both
   # aliases start in the hosts checkout. The tool `check` is built here too, so
   # shellcheck runs over it and the snapshot script on every `nix flake check`.
-  module-sets-rebuild = let
+  features-rebuild = let
     aliases =
-      (home [
-        dots.homeModules.default
-        {
-          dots.rebuild = {
-            enable = true;
-            flake = "/srv/my hosts";
-            dots = "/srv/dots";
-            input = "cathe-dots";
-            switch = "home-manager";
-            target = "consumer@box";
-            localInputs.extra = "path:/srv/extra";
-          };
-        }
-      ]).programs.zsh.shellAliases;
+      (home (homeShared
+        ++ [
+          homeFeatures.rebuild
+          {
+            dots.rebuild = {
+              flake = "/srv/my hosts";
+              dots = "/srv/dots";
+              input = "cathe-dots";
+              switch = "home-manager";
+              target = "consumer@box";
+              localInputs.extra = "path:/srv/extra";
+            };
+          }
+        ])).programs.zsh.shellAliases;
     rebuild = aliases.rebuild or "";
     pinned = aliases.rebuild-pinned or "";
   in
-    assert written "rebuild" "the aliases exist with dots.rebuild off" (!(alone.programs.zsh.shellAliases ? rebuild));
+    assert written "rebuild" "the aliases exist without the rebuild feature" (!(alone.programs.zsh.shellAliases ? rebuild));
     assert written "rebuild" "rebuild does not snapshot the configured checkout first: ${rebuild}" (lib.hasInfix "dots_ref=$(dots-snapshot /srv/dots) && " rebuild);
     assert written "rebuild" "rebuild does not override the named input and the local ones: ${rebuild}" (lib.hasInfix ''--override-input cathe-dots "$dots_ref"'' rebuild && lib.hasInfix "--override-input extra path:/srv/extra" rebuild);
     assert written "rebuild" "the aliases do not start in the hosts checkout: ${pinned}" (lib.hasInfix "cd '/srv/my hosts' && " rebuild && lib.hasInfix "cd '/srv/my hosts' && " pinned);
     assert written "rebuild" "rebuild-pinned overrides an input: ${pinned}" (!(lib.hasInfix "--override-input" pinned) && lib.hasInfix "home-manager switch --flake .#consumer@box)" pinned);
-      pkgs.runCommand "module-sets-rebuild" {} ''
+      pkgs.runCommand "features-rebuild" {} ''
         test -x ${import ../tools/check/package.nix {inherit pkgs;}}/bin/check
         touch $out
       '';
 
-  # dots.epi, the opt-in `epi` CLI: off, nothing of it is there; on, the package the
+  # The `epi` CLI: not imported, nothing of it is there; imported, the package the
   # host supplied is installed and EPI_FOREST is set for shells and for the systemd
-  # user session; on without a package or a forest, an assertion says so (dots does
+  # user session; without a package or a forest, an assertion says so (dots does
   # not take epi as an input, so there is no default package to fall back on). The
   # note window (dots.epi.web) is the same: with its package it is installed with a
   # launcher entry, a niri rule floats it and docks it to the side asked for, with
   # one key (Mod+E), an app-id of its own that its rule matches exactly (a test
   # build's is left alone), and the input method the host names in its command.
-  module-sets-epi = let
+  features-epi = let
     stub = pkgs.writeShellScriptBin "epi" "exit 0";
-    on = extra: home [dots.homeModules.default {dots.epi.enable = true;} extra];
+    on = extra: home (homeShared ++ [homeFeatures.epi extra]);
     full = on {
       dots.epi.package = stub;
       dots.epi.forest = "/srv/notes";
@@ -270,11 +153,11 @@ in {
     # The web window: a package of its own, set or not, over the same forest.
     webStub = pkgs.writeShellScriptBin "epi-window-web" "exit 0";
     webOn = mods:
-      home ([
-          dots.homeModules.default
+      home (homeShared
+        ++ [
+          homeFeatures.epi
           {
             dots.epi = {
-              enable = true;
               package = stub;
               forest = "/srv/notes";
             };
@@ -380,11 +263,11 @@ in {
         };
       };
     };
-    alone' = extra: (lib.evalModules {modules = [../features/epi/_home.nix stand-ins {_module.args.pkgs = pkgs;} {dots.epi.enable = true;} extra];}).config;
+    alone' = extra: (lib.evalModules {modules = [../features/epi/_home.nix stand-ins {_module.args.pkgs = pkgs;} extra];}).config;
     failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
     mentions = word: c: lib.any (lib.hasInfix word) (failed c);
   in
-    assert written "epi" "EPI_FOREST is set with dots.epi off" (!(alone.home.sessionVariables ? EPI_FOREST) && !(alone.systemd.user.sessionVariables ? EPI_FOREST));
+    assert written "epi" "EPI_FOREST is set without the epi feature" (!(alone.home.sessionVariables ? EPI_FOREST) && !(alone.systemd.user.sessionVariables ? EPI_FOREST));
     assert written "epi" "the supplied package is not installed" (lib.elem stub full.home.packages);
     assert written "epi" "EPI_FOREST is not the forest for shells and systemd" (full.home.sessionVariables.EPI_FOREST or null == "/srv/notes" && full.systemd.user.sessionVariables.EPI_FOREST or null == "/srv/notes");
     assert written "epi" "a full configuration fails an assertion of the module alone: ${toString (failed (alone' {
@@ -410,7 +293,7 @@ in {
     assert written "epi" "with the web key null, niri still includes a binds file, or the window lost its rule or entry" (keysOf webNoKey == null && webRegex webNoKey != null && web.xdg.desktopEntries ? epi-web);
     assert written "epi" "the web window's rule does not float it, or its width is not a third by default (and the width asked for otherwise)" (lib.hasInfix "open-floating true" (rule web) && lib.hasInfix "default-column-width { proportion 0.333300; }" (rule web) && lib.hasInfix "default-column-width { proportion 0.500000; }" (rule webLeft));
     assert written "epi" "the old dots.epi.web.width is not the window's width any more" (lib.hasInfix "default-column-width { proportion 0.600000; }" (rule webOldWidth));
-    assert written "epi" "epi's settings file is written with dots.epi off, or not written with it on" (!(alone.xdg.configFile ? "epi/config.toml") && full.xdg.configFile ? "epi/config.toml");
+    assert written "epi" "epi's settings file is written without the epi feature, or not written with it" (!(alone.xdg.configFile ? "epi/config.toml") && full.xdg.configFile ? "epi/config.toml");
     assert written "epi" "the settings file is not the checked one: built by `epi config check`" (lib.hasInfix "epi config check /nix/store/" (toString full.xdg.configFile."epi/config.toml".source.buildCommand or ""));
     assert written "epi" "a setting does not change the settings file" (webSettings.xdg.configFile."epi/config.toml".source.drvPath != web.xdg.configFile."epi/config.toml".source.drvPath);
     assert written "epi" "the web window is not docked to the side asked for (dots.epi.window.side)" (lib.hasInfix "relative-to=\"top-right\"" (rule web) && lib.hasInfix "relative-to=\"top-left\"" (rule webLeft));
@@ -435,18 +318,17 @@ in {
     assert written "epi" "the row's up does not start a hidden resident window, on the forest, in a scope of its own, by the package's path: ${builtins.toJSON (svc webResident).up}" ((svc webResident).up == ["systemd-run" "--user" "--scope" "--collect" "--quiet" webExe "--app-id" "dev.thecathe.epi" "--forest" "/srv/notes" "--resident" "--hidden"]);
     assert written "epi" "the row's up lacks the input method the host named, or has one it did not" ((svc webResidentIm).up == ["systemd-run" "--user" "--scope" "--collect" "--quiet" "env" "GTK_IM_MODULE=ibus" webExe "--app-id" "dev.thecathe.epi" "--forest" "/srv/notes" "--resident" "--hidden"] && !(lib.elem "env" (svc webResident).up));
     assert written "epi" "the row's switch timeout is shorter than the launcher's waits (eight seconds to end, fifteen to start)" ((svc webResident).switchTimeout >= 15);
-      pkgs.writeText "module-sets-epi" "ok";
+      pkgs.writeText "features-epi" "ok";
 
-  # Profiles (features/profiles/_nixos): off by default, on when asked, and a host's
+  # The NixOS `base` feature: it sets what it says, and a host's
   # own plain assignment beats every value a profile sets, including the two it
   # sets above mkDefault (the sysctl and NIX_PATH, which nixpkgs defaults itself).
-  module-sets-profiles = let
-    based = (nixos [dots.nixosModules.default {dots.profile.base.enable = true;}]).config;
+  features-base = let
+    based = (nixos [nixosFeatures.base]).config;
     overridden =
       (nixos [
-        dots.nixosModules.default
+        nixosFeatures.base
         {
-          dots.profile.base.enable = true;
           boot.loader.systemd-boot.configurationLimit = 5;
           boot.kernel.sysctl."fs.inotify.max_user_watches" = 4096;
           nix.nixPath = ["nixpkgs=/srv/nixpkgs"];
@@ -456,51 +338,39 @@ in {
       ]).config;
     user = c: c.users.users.consumer;
   in
-    assert written "profiles" "base is on in a plain import" (!nixosAlone.config.networking.networkmanager.enable && !(hasPackage "xplr" nixosAlone.config.environment.systemPackages));
-    assert written "profiles" "base does not turn on what it bundles" (based.networking.networkmanager.enable && based.services.pipewire.enable && hasPackage "xplr" based.environment.systemPackages);
-    assert written "profiles" "base does not set up the dots user" ((user based).isNormalUser && lib.elem "wheel" (user based).extraGroups);
-    assert written "profiles" "base's NIX_PATH is not the single pinned nixpkgs: ${toString based.nix.nixPath}" (lib.length based.nix.nixPath == 1 && lib.hasPrefix "nixpkgs=/nix/store/" (lib.head based.nix.nixPath));
-    assert written "profiles" "base's inotify limit is not set" (based.boot.kernel.sysctl."fs.inotify.max_user_watches" == 1048576);
-    assert written "profiles" "a host's own values do not beat base's" (
+    assert written "base" "base does not turn on what it bundles" (based.networking.networkmanager.enable && based.services.pipewire.enable && hasPackage "xplr" based.environment.systemPackages);
+    assert written "base" "base does not set up the dots user" ((user based).isNormalUser && lib.elem "wheel" (user based).extraGroups);
+    assert written "base" "base's NIX_PATH is not the single pinned nixpkgs: ${toString based.nix.nixPath}" (lib.length based.nix.nixPath == 1 && lib.hasPrefix "nixpkgs=/nix/store/" (lib.head based.nix.nixPath));
+    assert written "base" "base's inotify limit is not set" (based.boot.kernel.sysctl."fs.inotify.max_user_watches" == 1048576);
+    assert written "base" "a host's own values do not beat base's" (
       overridden.boot.loader.systemd-boot.configurationLimit
       == 5
       && overridden.boot.kernel.sysctl."fs.inotify.max_user_watches" == 4096
       && overridden.nix.nixPath == ["nixpkgs=/srv/nixpkgs"]
       && !overridden.networking.networkmanager.enable
     );
-    assert written "profiles" "a host's own package replaces base's list instead of adding to it" (hasPackage "hello" overridden.environment.systemPackages && hasPackage "xplr" overridden.environment.systemPackages);
-      pkgs.writeText "module-sets-profiles" (builtins.unsafeDiscardStringContext based.system.build.toplevel.drvPath);
+    assert written "base" "a host's own package replaces base's list instead of adding to it" (hasPackage "hello" overridden.environment.systemPackages && hasPackage "xplr" overridden.environment.systemPackages);
+      pkgs.writeText "features-base" (builtins.unsafeDiscardStringContext based.system.build.toplevel.drvPath);
 
-  # The gnome profile on NixOS, and the home profiles (features/profiles/_home): off in a
-  # plain import, on when asked, and a host's own values beating theirs.
-  module-sets-profiles-gnome-home = let
-    gnomed = (nixos [dots.nixosModules.default {dots.profile.gnome.enable = true;}]).config;
-    homeBased = home [dots.homeModules.default {dots.profile.base.enable = true;}];
-    homeGnome = home [dots.homeModules.default {dots.profile.gnome.enable = true;}];
-    homeMoved = home [
-      dots.homeModules.default
-      {
-        dots.profile.base.enable = true;
-        dots.checkout = "/srv/dots";
-      }
-    ];
-    gamed = (nixos [dots.nixosModules.default {dots.profile.gaming.enable = true;}]).config;
+  # `gnome` and `gaming` on both sides, home `base` and `office`: each sets what it says,
+  # none of them comes with the shared bundles, and a host's own values beat theirs.
+  features-gnome-gaming-home = let
+    shared = (nixos (with nixosFeatures; [base desktop dev])).config;
+    gnomed = (nixos [nixosFeatures.gnome]).config;
+    homeBased = home [homeFeatures.base];
+    homeGnome = home [homeFeatures.gnome];
+    homeMoved = home [homeFeatures.base {dots.checkout = "/srv/dots";}];
+    gamed = (nixos [nixosFeatures.gaming]).config;
     homeGaming = env:
       home [
-        dots.homeModules.default
-        {
-          dots.profile.gaming = {
-            enable = true;
-            steamEnv = env;
-          };
-        }
+        homeFeatures.gaming
+        {dots.profile.gaming.steamEnv = env;}
       ];
-    homeOffice = home [dots.homeModules.default {dots.profile.office.enable = true;}];
+    homeOffice = home [homeFeatures.office];
     homeOverridden = home [
-      dots.homeModules.default
+      homeFeatures.base
+      homeFeatures.gnome
       {
-        dots.profile.base.enable = true;
-        dots.profile.gnome.enable = true;
         gtk.gtk3.extraConfig.gtk-theme-name = "Adwaita";
         fonts.fontconfig.enable = false;
         home.packages = [pkgs.hello];
@@ -509,29 +379,29 @@ in {
     # dconf values come back as GVariants; .value is the list itself.
     shellExtensions = c: (c.dconf.settings."org/gnome/shell".enabled-extensions or {value = [];}).value;
   in
-    assert written "profiles-gnome-home" "gnome is on in a plain import" (!nixosAlone.config.services.desktopManager.gnome.enable);
-    assert written "profiles-gnome-home" "gnome does not turn on GNOME and GDM" (gnomed.services.desktopManager.gnome.enable && gnomed.services.displayManager.gdm.enable);
-    assert written "profiles-gnome-home" "gnome does not trim the core apps" (lib.any (p: lib.getName p == "geary") gnomed.environment.gnome.excludePackages);
-    assert written "profiles-gnome-home" "a home profile is on in a plain import" (!alone.programs.home-manager.enable && !alone.fonts.fontconfig.enable && shellExtensions alone == [] && !alone.gtk.enable);
-    assert written "profiles-gnome-home" "home base does not set its values" (homeBased.programs.home-manager.enable && homeBased.fonts.fontconfig.enable);
-    assert written "profiles-gnome-home" "home gnome does not turn on its extensions" (lib.length (shellExtensions homeGnome) == 7 && hasPackage "gnome-shell-extension-vitals" homeGnome.home.packages);
-    assert written "profiles-gnome-home" "home gnome does not set the dark GTK theme" (homeGnome.gtk.enable && homeGnome.gtk.gtk3.extraConfig.gtk-theme-name == "adw-gtk3-dark");
-    assert written "profiles-gnome-home" "a host's own values do not beat the home profiles'" (homeOverridden.gtk.gtk3.extraConfig.gtk-theme-name == "Adwaita" && !homeOverridden.fonts.fontconfig.enable);
-    assert written "profiles-gnome-home" "home base does not put the checkout's bin on PATH, or it does not follow dots.checkout" (homeBased.home.sessionPath == ["/home/consumer/dots/bin"] && homeMoved.home.sessionPath == ["/srv/dots/bin"] && alone.home.sessionPath == []);
-    assert written "profiles-gnome-home" "gaming is on in a plain import" (!nixosAlone.config.programs.steam.enable && !(alone.xdg.desktopEntries ? steam));
-    assert written "profiles-gnome-home" "gaming does not set up Steam, its tools and the server ports" (gamed.programs.steam.enable && gamed.programs.steam.platformOptimizations.enable && gamed.programs.gamemode.enable && hasPackage "mo2installer" gamed.environment.systemPackages && gamed.systemd.services ? steam-server-ports && lib.elem "https://nix-gaming.cachix.org" gamed.nix.settings.substituters);
-    assert written "profiles-gnome-home" "the Steam entry does not run Steam plainly without steamEnv" ((homeGaming []).xdg.desktopEntries.steam.exec == "steam -pipewire %U");
-    assert written "profiles-gnome-home" "the Steam entry does not put steamEnv in front of Steam, in order" ((homeGaming ["B=2" "A=1"]).xdg.desktopEntries.steam.exec == "env B=2 A=1 steam -pipewire %U");
-    assert written "profiles-gnome-home" "office is on in a plain import, or does not add LibreOffice" (!(hasPackage "libreoffice" alone.home.packages) && hasPackage "libreoffice" homeOffice.home.packages);
-    assert written "profiles-gnome-home" "a host's own package replaces home gnome's list instead of adding to it" (hasPackage "hello" homeOverridden.home.packages && hasPackage "adw-gtk3" homeOverridden.home.packages);
-      pkgs.writeText "module-sets-profiles-gnome-home" (builtins.unsafeDiscardStringContext (gnomed.system.build.toplevel.drvPath + (homeDrv [dots.homeModules.default {dots.profile.gnome.enable = true;}])));
+    assert written "gnome-gaming-home" "the bundles bring GNOME or Steam" (!shared.services.desktopManager.gnome.enable && !shared.programs.steam.enable);
+    assert written "gnome-gaming-home" "gnome does not turn on GNOME and GDM" (gnomed.services.desktopManager.gnome.enable && gnomed.services.displayManager.gdm.enable);
+    assert written "gnome-gaming-home" "gnome does not trim the core apps" (lib.any (p: lib.getName p == "geary") gnomed.environment.gnome.excludePackages);
+    assert written "gnome-gaming-home" "the home bundles bring GNOME's extensions, the Steam entry or LibreOffice" (shellExtensions alone == [] && !(alone.xdg.desktopEntries ? steam) && !(hasPackage "libreoffice" alone.home.packages));
+    assert written "gnome-gaming-home" "home base does not set its values" (homeBased.programs.home-manager.enable && homeBased.fonts.fontconfig.enable);
+    assert written "gnome-gaming-home" "home gnome does not turn on its extensions" (lib.length (shellExtensions homeGnome) == 7 && hasPackage "gnome-shell-extension-vitals" homeGnome.home.packages);
+    assert written "gnome-gaming-home" "home gnome does not set the dark GTK theme" (homeGnome.gtk.enable && homeGnome.gtk.gtk3.extraConfig.gtk-theme-name == "adw-gtk3-dark");
+    assert written "gnome-gaming-home" "a host's own values do not beat the home features'" (homeOverridden.gtk.gtk3.extraConfig.gtk-theme-name == "Adwaita" && !homeOverridden.fonts.fontconfig.enable);
+    assert written "gnome-gaming-home" "home base does not put the checkout's bin on PATH, or it does not follow dots.checkout" (homeBased.home.sessionPath == ["/home/consumer/dots/bin"] && homeMoved.home.sessionPath == ["/srv/dots/bin"]);
+    assert written "gnome-gaming-home" "gaming does not set up Steam, its tools and the server ports" (gamed.programs.steam.enable && gamed.programs.steam.platformOptimizations.enable && gamed.programs.gamemode.enable && hasPackage "mo2installer" gamed.environment.systemPackages && gamed.systemd.services ? steam-server-ports && lib.elem "https://nix-gaming.cachix.org" gamed.nix.settings.substituters);
+    assert written "gnome-gaming-home" "the Steam entry does not run Steam plainly without steamEnv" ((homeGaming []).xdg.desktopEntries.steam.exec == "steam -pipewire %U");
+    assert written "gnome-gaming-home" "the Steam entry does not put steamEnv in front of Steam, in order" ((homeGaming ["B=2" "A=1"]).xdg.desktopEntries.steam.exec == "env B=2 A=1 steam -pipewire %U");
+    assert written "gnome-gaming-home" "office does not add LibreOffice" (hasPackage "libreoffice" homeOffice.home.packages);
+    assert written "gnome-gaming-home" "a host's own package replaces home gnome's list instead of adding to it" (hasPackage "hello" homeOverridden.home.packages && hasPackage "adw-gtk3" homeOverridden.home.packages);
+      pkgs.writeText "features-gnome-gaming-home" (builtins.unsafeDiscardStringContext (gnomed.system.build.toplevel.drvPath + (homeDrv [homeFeatures.gnome])));
 
   # dots.loginSessions (features/login-sessions/_nixos.nix): nothing at all when empty,
   # and an entry hands the session to the module instead of `defaultSession`.
-  module-sets-login-sessions = let
+  features-login-sessions = let
     withSession =
       (nixos [
-        dots.nixosModules.default
+        nixosFeatures.identity
+        nixosFeatures.desktop
         {
           services.displayManager.gdm.enable = true;
           users.users.consumer.isNormalUser = true;
@@ -539,16 +409,16 @@ in {
         }
       ]).config;
   in
-    assert written "login-sessions" "the empty default changes the display manager" (nixosAlone.config.services.displayManager.defaultSession == "niri");
+    assert written "login-sessions" "the empty default changes the display manager" ((nixos [nixosFeatures.identity nixosFeatures.desktop]).config.services.displayManager.defaultSession == "niri");
     assert written "login-sessions" "an entry leaves defaultSession set" (withSession.services.displayManager.defaultSession == null);
     assert written "login-sessions" "an entry does not set the session at the login screen's start" (lib.hasInfix "/bin/set-login-sessions" withSession.systemd.services.display-manager.preStart && lib.hasInfix "consumer=niri" withSession.systemd.services.display-manager.preStart);
-      pkgs.writeText "module-sets-login-sessions" (builtins.unsafeDiscardStringContext withSession.system.build.toplevel.drvPath);
+      pkgs.writeText "features-login-sessions" (builtins.unsafeDiscardStringContext withSession.system.build.toplevel.drvPath);
 
   # Options that moved into the `dots.*` namespace keep their old names for a release:
   # a host written before the move still works, and is told, in a build warning, what to
   # rename. Each old name is set to a harmless value and must land on the new one, and
   # must produce a warning that names both. Setting the new names produces none.
-  module-sets-renames = let
+  features-renames = let
     renamed = [
       {
         old = ["dank" "settingsState"];
@@ -589,8 +459,8 @@ in {
       then ["dots" "vscode"] ++ lib.drop 2 old
       else ["dots"] ++ old;
     dotted = lib.concatStringsSep ".";
-    configOf = r: home [dots.homeModules.default (lib.setAttrByPath r.old r.value)];
-    configNew = r: home [dots.homeModules.default (lib.setAttrByPath (newOf r.old) r.value)];
+    configOf = r: home (homeShared ++ [(lib.setAttrByPath r.old r.value)]);
+    configNew = r: home (homeShared ++ [(lib.setAttrByPath (newOf r.old) r.value)]);
     mentions = r: c: lib.any (w: lib.hasInfix "`${dotted r.old}'" w && lib.hasInfix "`${dotted (newOf r.old)}'" w) c.warnings;
     silent = c: !(lib.any (w: lib.hasInfix "has been renamed" w) c.warnings);
     # Some of these merge with values dots sets itself, so a set value must be contained in the result, not equal to it.
@@ -609,5 +479,5 @@ in {
     assert written "renames" "these old names do not reach the new option: ${toString (map (r: dotted r.old) notLanding)}" (notLanding == []);
     assert written "renames" "these old names do not warn, or the warning lacks one of the two names: ${toString (map (r: dotted r.old) notWarning)}" (notWarning == []);
     assert written "renames" "setting the new name still warns for: ${toString (map (r: dotted r.old) newWarns)}" (newWarns == []);
-      pkgs.writeText "module-sets-renames-evaluate" "ok";
+      pkgs.writeText "features-renames-evaluate" "ok";
 }

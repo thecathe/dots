@@ -3,7 +3,7 @@
   lib,
   ...
 }: {
-  config = lib.mkIf config.dots.shell.enable {
+  config = {
     programs.direnv = {
       enable = true;
       enableZshIntegration = true;

@@ -67,7 +67,7 @@
       ++ a.argv
     else a.argv;
 in {
-  config = lib.mkIf config.dots.dank.enable {
+  config = {
     assertions = [
       {
         assertion = lib.all (n: builtins.match "[A-Za-z0-9_-]+" n != null) (lib.attrNames services);

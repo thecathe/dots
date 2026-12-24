@@ -3,9 +3,7 @@
   lib,
   ...
 }: {
-  options.dots.navi.enable = lib.mkEnableOption "navi and its cheat sheets" // {default = true;};
-
-  config = lib.mkIf config.dots.navi.enable {
+  config = {
     programs.navi = {
       enable = true;
       enableZshIntegration = true; # Ctrl+G

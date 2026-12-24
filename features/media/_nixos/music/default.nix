@@ -4,7 +4,7 @@
   pkgs,
   ...
 }: {
-  config = lib.mkIf config.dots.media.enable {
+  config = {
     environment.systemPackages = with pkgs; [
       strawberry # # local library player, MPRIS-native
     ];

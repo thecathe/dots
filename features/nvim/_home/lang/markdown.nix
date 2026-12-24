@@ -4,7 +4,7 @@
   lib,
   ...
 }: {
-  config = lib.mkIf config.dots.nvim.enable {
+  config = {
     xdg.configFile."nvim/lua/lang/markdown.lua".source = ./markdown.lua;
     programs.neovim = {
       extraPackages = with pkgs; [marksman prettier];

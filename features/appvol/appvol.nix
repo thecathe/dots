@@ -7,32 +7,35 @@
 # and does not depend on dots, so the directory can be lifted into a repository of
 # its own as it stands. The check runs the command against stand-ins (_test/).
 {
-  flake.modules.homeManager.appvol = {
-    config,
-    lib,
-    pkgs,
-    ...
-  }: let
-    cfg = config.dots.appvol;
-  in {
-    # Explicit, since an inline module has no path to be told apart by: a
-    # configuration that imports it twice gets it once.
-    key = "dots-appvol-home";
+  features.home.appvol = {
+    description = "The appvol command: the volume of each application's sound, set by name and remembered by WirePlumber.";
+    modules = [
+      ({
+        config,
+        lib,
+        pkgs,
+        ...
+      }: let
+        cfg = config.dots.appvol;
+      in {
+        # Explicit, since an inline module has no path to be told apart by: a
+        # configuration that imports it twice gets it once.
+        key = "dots-appvol-home";
 
-    options.dots.appvol = {
-      enable = lib.mkEnableOption "the appvol command: the volume of each application's sound, set by name and remembered by WirePlumber";
+        options.dots.appvol = {
+          package = lib.mkOption {
+            type = lib.types.package;
+            default = import ./_package.nix {inherit pkgs;};
+            defaultText = lib.literalMD "the command built by `features/appvol/_package.nix`";
+            description = "The `appvol` command.";
+          };
+        };
 
-      package = lib.mkOption {
-        type = lib.types.package;
-        default = import ./_package.nix {inherit pkgs;};
-        defaultText = lib.literalMD "the command built by `features/appvol/_package.nix`";
-        description = "The `appvol` command.";
-      };
-    };
-
-    config = lib.mkIf cfg.enable {
-      home.packages = [cfg.package];
-    };
+        config = {
+          home.packages = [cfg.package];
+        };
+      })
+    ];
   };
 
   # The command's behaviour against stand-ins for PipeWire and for WirePlumber's

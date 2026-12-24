@@ -8,14 +8,13 @@
 {
   config,
   lib,
+  options,
   pkgs,
   ...
 }: let
   cfg = config.dots.group;
 in {
   options.dots.group = {
-    enable = lib.mkEnableOption "the group CLI, over repositories that hold other repositories as submodules";
-
     store = lib.mkOption {
       type = lib.types.nullOr (lib.types.strMatching "/.+");
       default = null;
@@ -151,13 +150,13 @@ in {
         inherit pkgs;
         inherit (cfg) store storeFile host mentions registry publishPrefix rewrite prose;
         # References and group actions go through `repos` (where, --only):
-        # the one dots.repos installs, with its root, when it is on.
+        # the one dots.repos installs, with its root, when that feature is imported too.
         repos =
-          if config.dots.repos.enable or false
+          if options.dots ? repos
           then lib.getExe config.dots.repos.package
           else null;
         reposRoot =
-          if config.dots.repos.enable or false
+          if options.dots ? repos
           then config.dots.repos.root
           else null;
       };
@@ -166,7 +165,7 @@ in {
     };
   };
 
-  config = lib.mkIf cfg.enable {
+  config = {
     home.packages = [cfg.package];
   };
 }

@@ -1,10 +1,20 @@
 # identity: who the machine's dots user is (dots.user), the same options for NixOS
 # and home-manager.
-#
-# The modules are plain files beside this one (import-tree skips a path with a
-# component starting `_`), published by path: a path is also what dedupes a module
-# that other features import.
 {
-  flake.modules.nixos.identity = ./_shared.nix;
-  flake.modules.homeManager.identity = ./_shared.nix;
+  features.home.identity = {
+    description = "Who the user is (`dots.user`); the name defaults to home-manager's.";
+    modules = [
+      ./_shared.nix
+      ({
+        config,
+        lib,
+        ...
+      }: {dots.user.name = lib.mkDefault config.home.username;})
+    ];
+  };
+
+  features.nixos.identity = {
+    description = "Who the machine's dots user is (`dots.user`); the host sets the name (`mkNixos` does).";
+    modules = [./_shared.nix];
+  };
 }

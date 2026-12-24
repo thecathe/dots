@@ -45,7 +45,7 @@
 in {
   imports = [./_options.nix];
 
-  config = lib.mkIf cfg.enable (lib.mkMerge [
+  config = lib.mkMerge [
     {
       # The virtual console's sixteen colours (NixOS also passes them to the kernel as
       # vt.default_red/grn/blu, so they hold from the first line of the boot).
@@ -105,5 +105,5 @@ in {
         })
       ];
     })
-  ]);
+  ];
 }

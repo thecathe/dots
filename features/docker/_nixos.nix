@@ -4,11 +4,7 @@
   pkgs,
   ...
 }: {
-  options.dots.docker.enable = lib.mkEnableOption ''
-    Docker. Membership of the docker group is root-equivalent: anyone in it
-    can start a privileged container'';
-
-  config = lib.mkIf config.dots.docker.enable {
+  config = {
     virtualisation.docker = {
       enable = true;
     };

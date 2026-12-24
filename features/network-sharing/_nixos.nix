@@ -3,9 +3,7 @@
   lib,
   ...
 }: {
-  options.dots.samba.enable = lib.mkEnableOption "Samba file sharing, advertised on the local network (wsdd, avahi)";
-
-  config = lib.mkIf config.dots.samba.enable {
+  config = {
     services = {
       samba = {
         enable = true;

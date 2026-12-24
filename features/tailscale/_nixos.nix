@@ -12,9 +12,7 @@
   pkgs,
   ...
 }: {
-  options.dots.tailscale.enable = lib.mkEnableOption "Tailscale, with the per-user tools";
-
-  config = lib.mkIf config.dots.tailscale.enable {
+  config = {
     services.tailscale = {
       enable = true;
       openFirewall = true; # the direct-connection UDP port, so peers needn't relay

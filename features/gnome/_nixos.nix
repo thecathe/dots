@@ -1,7 +1,7 @@
 # The `gnome` profile: the GNOME desktop with GDM, its portals and a trimmed set of
 # its core apps. A whole second desktop next to niri, so that a machine still has a
 # working session when the window manager does not start. Its home-manager half
-# (extensions, GTK theme) is the home `gnome` profile (features/profiles/_home).
+# (extensions, GTK theme) is the home `gnome` feature (_home.nix).
 #
 # Not here: the default terminal (`xdg.terminal-exec`), which niri's session uses
 # as well.
@@ -13,9 +13,7 @@
 }: let
   inherit (lib) mkDefault;
 in {
-  options.dots.profile.gnome.enable = lib.mkEnableOption "the gnome profile: GNOME and GDM, the GNOME portals and its core apps less the ones this setup does not use";
-
-  config = lib.mkIf config.dots.profile.gnome.enable {
+  config = {
     services.displayManager.gdm.enable = mkDefault true;
     services.desktopManager.gnome.enable = mkDefault true;
 

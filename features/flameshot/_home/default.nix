@@ -225,8 +225,6 @@
   '';
 in {
   options.dots.flameshot = {
-    enable = lib.mkEnableOption "Flameshot, the screenshot tool on Print (select, draw on it, pin it)" // {default = true;};
-
     package = lib.mkPackageOption pkgs "flameshot" {};
 
     bind = lib.mkOption {
@@ -359,7 +357,7 @@ in {
     };
   };
 
-  config = lib.mkIf cfg.enable (lib.mkMerge [
+  config = lib.mkMerge [
     {
       dots.flameshot.settings.General = {
         # The daemon has nothing to show: the key starts a capture, and the DMS bar
@@ -451,5 +449,5 @@ in {
         Install.WantedBy = ["graphical-session.target"];
       };
     })
-  ]);
+  ];
 }

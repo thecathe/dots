@@ -1,8 +1,7 @@
 # music: music playback support (playerctl).
-#
-# The modules are plain files beside this one (import-tree skips a path with a
-# component starting `_`), published by path: a path is also what dedupes a module
-# that other features import.
 {
-  flake.modules.homeManager.music = ./_home.nix;
+  features.home.music = {
+    description = "Music playback support (playerctl).";
+    modules = [./_home.nix];
+  };
 }

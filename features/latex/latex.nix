@@ -1,8 +1,7 @@
 # latex: the LaTeX tools (tectonic and a small texlive).
-#
-# The modules are plain files beside this one (import-tree skips a path with a
-# component starting `_`), published by path: a path is also what dedupes a module
-# that other features import.
 {
-  flake.modules.homeManager.latex = ./_home.nix;
+  features.home.latex = {
+    description = "The LaTeX tools (tectonic and a small texlive).";
+    modules = [./_home.nix];
+  };
 }

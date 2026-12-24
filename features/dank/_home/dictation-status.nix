@@ -5,12 +5,13 @@
 # daemon. While recording, the pill's background fills as the recording nears voxtype's
 # length limit (audio.max_duration_secs), at which voxtype stops it by itself.
 #
-# Installed only where dictation is enabled. The widget itself is listed in each
+# Installed only beside the dictation feature. The widget itself is listed in each
 # bar's rightWidgets in settings.json, shared by every host; on a host without the
 # plugin that id has nothing behind it and DMS draws nothing for it.
 {
   config,
   lib,
+  options,
   ...
 }: let
   cfg = config.dots.dictation;
@@ -21,7 +22,7 @@
   # module sets it (180); voxtype's own default (60) is the fallback if it is imported alone.
   maxDurationSecs = lib.attrByPath ["audio" "max_duration_secs"] 60 cfg.settings;
 in {
-  config = lib.mkIf (cfg.enable && config.dots.dank.enable) {
+  config = lib.mkIf ((options.dots or {}) ? dictation) {
     programs.dank-material-shell.plugins.dictationStatus = {
       enable = true;
       src = ./plugins/dictationStatus;

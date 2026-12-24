@@ -5,9 +5,7 @@
 }: let
   inherit (config.dots.user) git;
 in {
-  options.dots.git.enable = lib.mkEnableOption "the git configuration" // {default = true;};
-
-  config = lib.mkIf config.dots.git.enable {
+  config = {
     programs.gh = {
       enable = true;
       gitCredentialHelper.enable = true;

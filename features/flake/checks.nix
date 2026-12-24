@@ -8,14 +8,21 @@
 #
 # A feature's own check lives in its directory (features/<name>/), as its
 # `perSystem.checks`; these are the ones not yet moved there.
-{inputs, ...}: let
-  optionsDoc = import ../../lib/options-doc.nix {inherit inputs;};
+{
+  config,
+  inputs,
+  ...
+}: let
+  optionsDoc = import ../../lib/options-doc.nix {
+    inherit inputs;
+    inherit (config) features;
+  };
 in {
   perSystem = {pkgs, ...}: {
     checks =
       import ../../checks/consumer.nix {inherit inputs;}
-      // import ../../checks/module-sets.nix {inherit inputs;}
-      // import ../../checks/feature-imports.nix {inherit inputs;}
+      // import ../../checks/features.nix {inherit inputs;}
+      // import ../../checks/feature-options.nix {inherit inputs;}
       // import ../../checks/templates.nix {inherit inputs;}
       // import ../../checks/repos.nix {inherit inputs;}
       // import ../../checks/group.nix {inherit inputs;}

@@ -45,7 +45,7 @@ and every other machine built on it. The flake declares it as `formatter`: nothi
 ## Logging in over ssh from kitty
 
 For your own login nothing needs setting up, and no root or apt either: `home.nix` imports
-`dots.homeModules.default`, which puts kitty's terminfo entry in `~/.terminfo`. Most distributions' terminfo
+the `base` feature, which puts kitty's terminfo entry in `~/.terminfo`. Most distributions' terminfo
 has no `xterm-kitty`, and without it `ssh NEW_HOST` from kitty garbles the shell's line editor (duplicated
 characters beside suggestions, wrong colours). Keep that import.
 

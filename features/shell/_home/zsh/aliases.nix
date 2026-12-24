@@ -7,7 +7,7 @@
 in {
   imports = [../../../../features/checkout/_home.nix];
 
-  config = lib.mkIf config.dots.shell.enable {
+  config = {
     programs.zsh.initContent = lib.mkOrder 1200 ''
       ## ensure files exist
       for f in aliases.dots.zsh aliases.local.zsh dirs.dots.zsh dirs.local.zsh; do

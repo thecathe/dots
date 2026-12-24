@@ -211,7 +211,7 @@ check "...reported as FAIL, not skip" said '^FAIL +b '
 # 8. The outputs step.
 setup a b
 go
-check "outputs: evaluated after the checks" test "$(grep -cE '^ok +output:' <<<"$text")" -eq 8
+check "outputs: evaluated after the checks" test "$(grep -cE '^ok +output:' <<<"$text")" -eq 9
 go a
 check "outputs: not run when checks are named" test "$(grep -c 'output:' <<<"$text")" -eq 0
 setup a b

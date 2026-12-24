@@ -8,7 +8,6 @@
   cfg = config.dots.immich;
 in {
   options.dots.immich = {
-    enable = lib.mkEnableOption "Immich, self-hosted photo and video management";
     mediaLocation = lib.mkOption {
       type = lib.types.str;
       default = "/var/lib/immich";
@@ -17,7 +16,7 @@ in {
     };
   };
 
-  config = lib.mkIf cfg.enable {
+  config = {
     # Up only when wanted: nothing starts at boot. `immich up` / `immich down`
     # (or the DMS services menu) start and stop immich.target, which takes the
     # server, machine learning and its redis with it. Any other `immich`

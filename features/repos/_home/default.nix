@@ -14,8 +14,6 @@
   cfg = config.dots.repos;
 in {
   options.dots.repos = {
-    enable = lib.mkEnableOption "the repos CLI and, with DMS, the repositories bar menu";
-
     root = lib.mkOption {
       type = lib.types.str;
       default = "${config.home.homeDirectory}/Documents/git";
@@ -152,7 +150,7 @@ in {
     };
   };
 
-  config = lib.mkIf cfg.enable {
+  config = {
     assertions = let
       malformed = lib.filter (id: builtins.match "[^/]+/[^/]+" id == null) (lib.attrNames cfg.extra);
     in [

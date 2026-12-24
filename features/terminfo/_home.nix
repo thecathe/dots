@@ -20,9 +20,7 @@
   pkgs,
   ...
 }: {
-  options.dots.terminfo.enable = lib.mkEnableOption "kitty's terminfo entry in ~/.terminfo" // {default = true;};
-
-  config = lib.mkIf config.dots.terminfo.enable {
+  config = {
     home.file.".terminfo" = {
       source = "${pkgs.kitty.terminfo}/share/terminfo";
       recursive = true;

@@ -1,8 +1,8 @@
 # globalprotect: the GlobalProtect VPN client as a dots.services entry.
-#
-# The modules are plain files beside this one (import-tree skips a path with a
-# component starting `_`), published by path: a path is also what dedupes a module
-# that other features import.
 {
-  flake.modules.homeManager.globalprotect = ./_home.nix;
+  features.home.globalprotect = {
+    description = "The globalprotect command (GlobalProtect VPN through gpclient). The host sets `dots.globalprotect.portal`.";
+    modules = [./_home.nix];
+    needs = ["services"];
+  };
 }

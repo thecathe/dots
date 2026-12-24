@@ -3,7 +3,7 @@
   lib,
   ...
 }: {
-  config = lib.mkIf config.dots.shell.enable {
+  config = {
     programs.zoxide = {
       enable = true;
       enableZshIntegration = true;

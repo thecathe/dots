@@ -8,9 +8,7 @@
     ./lang
   ];
 
-  options.dots.nvim.enable = lib.mkEnableOption "Neovim and its language setups" // {default = true;};
-
-  config = lib.mkIf config.dots.nvim.enable {
+  config = {
     xdg.configFile = {
       "nvim/lua/options.lua".source = ./lua/options.lua;
       "nvim/lua/lsp.lua".source = ./lua/lsp.lua;

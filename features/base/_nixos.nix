@@ -15,9 +15,7 @@
 }: let
   inherit (lib) mkDefault;
 in {
-  options.dots.profile.base.enable = lib.mkEnableOption "the base profile: nix housekeeping, boot, the user account, networking, audio, printing and everyday tools";
-
-  config = lib.mkIf config.dots.profile.base.enable {
+  config = {
     # `nixpkgs` in NIX_PATH is the pinned one, for nix-shell -p and the like.
     # The source `lib.nixosSystem` sets: it keeps nixpkgs in the system's closure, so
     # garbage collection cannot delete what NIX_PATH points at ("${pkgs.path}" would

@@ -10,7 +10,6 @@
   cfg = config.dots.profile.gaming;
 in {
   options.dots.profile.gaming = {
-    enable = lib.mkEnableOption "the home gaming profile: the Steam launcher entry";
     steamEnv = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [];
@@ -22,7 +21,7 @@ in {
     };
   };
 
-  config = lib.mkIf cfg.enable {
+  config = {
     xdg.desktopEntries.steam = {
       name = "Steam";
       exec = lib.concatStringsSep " " ((lib.optionals (cfg.steamEnv != []) (["env"] ++ cfg.steamEnv)) ++ ["steam" "-pipewire" "%U"]);

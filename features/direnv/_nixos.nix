@@ -3,9 +3,7 @@
   lib,
   ...
 }: {
-  options.dots.direnv.enable = lib.mkEnableOption "direnv with nix-direnv" // {default = true;};
-
-  config = lib.mkIf config.dots.direnv.enable {
+  config = {
     programs.direnv = {
       enable = true;
       enableZshIntegration = true;

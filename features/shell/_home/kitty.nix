@@ -12,7 +12,7 @@ in {
   # kitty runs draw_title() from this file for `{custom}` in tab_title_template. It is loaded from kitty's
   # config directory, so it cannot live next to the config in the store.
 
-  config = lib.mkIf config.dots.shell.enable {
+  config = {
     xdg.configFile."kitty/tab_bar.py".source = ./kitty-tab-bar.py;
 
     programs.kitty = lib.mkForce {
