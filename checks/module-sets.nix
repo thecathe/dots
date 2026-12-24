@@ -251,10 +251,9 @@ in {
   # dots.epi, the opt-in `epi` CLI: off, nothing of it is there; on, the package the
   # host supplied is installed and EPI_FOREST is set for shells and for the systemd
   # user session; on without a package or a forest, an assertion says so (dots does
-  # not take epi as an input, so there is no default package to fall back on). With
-  # the window's package too, it is installed with a launcher entry per mode, and a
-  # niri rule floats the window and docks it to the side asked for; without it,
-  # neither is there. The web window (dots.epi.web) is the same kind of thing, with
+  # not take epi as an input, so there is no default package to fall back on). The
+  # note window (dots.epi.web) is the same: with its package it is installed with a
+  # launcher entry, a niri rule floats it and docks it to the side asked for, with
   # one key (Mod+E), an app-id of its own that its rule matches exactly (a test
   # build's is left alone), and the input method the host names in its command.
   module-sets-epi = let
@@ -264,20 +263,7 @@ in {
       dots.epi.package = stub;
       dots.epi.forest = "/srv/notes";
     };
-    windowStub = pkgs.writeShellScriptBin "epi-window" "exit 0";
-    windowed = side:
-      on {
-        dots.epi = {
-          package = stub;
-          forest = "/srv/notes";
-          window.package = windowStub;
-          window.side = side;
-        };
-      };
-    right = windowed "right";
-    left = windowed "left";
     rule = c: c.wayland.windowManager.niri.extraConfig;
-    hasRule = c: lib.hasInfix "match app-id=r#\"^epi$\"#" (rule c);
     # The keys are in a binds file the niri config includes: its text, or null.
     keysOf = c: let
       m = builtins.match ".*include \"([^\"]*epi-binds\\.kdl)\".*" (rule c);
@@ -285,15 +271,6 @@ in {
       if m == null
       then null
       else builtins.readFile (builtins.head m);
-    noKeys = on {
-      dots.epi = {
-        package = stub;
-        forest = "/srv/notes";
-        window.package = windowStub;
-        window.keys.scratch = null;
-        window.keys.tree = null;
-      };
-    };
     # The web window: a package of its own, set or not, over the same forest.
     webStub = pkgs.writeShellScriptBin "epi-window-web" "exit 0";
     webOn = mods:
@@ -334,14 +311,8 @@ in {
         dots.epi.web.key = null;
       }
     ];
-    # no key bound without its package, and the other window's keys only with theirs
+    # no key bound without its package
     webKeyOnly = webOn [{dots.epi.web.key = "Mod+E";}];
-    bothWindows = webOn [
-      {
-        dots.epi.window.package = windowStub;
-        dots.epi.web.package = webStub;
-      }
-    ];
     # The resident web window: the flag on the command, a key that ends it for real, and a row in the services menu
     residentOn = extra:
       webOn [
@@ -366,7 +337,6 @@ in {
       if m == null
       then null
       else builtins.head m;
-    spawns = mode: ''{ spawn "kitty" "--class" "epi" "-e" "epi-window" "${mode}" "--forest" "/srv/notes"; }'';
     # home-manager throws before it hands back a configuration that fails an
     # assertion, so the failing cases evaluate the module alone, over stand-ins for
     # the options it sets, and read its assertions there.
@@ -423,15 +393,7 @@ in {
       == []);
     assert written "epi" "no assertion names the missing package" (mentions "dots.epi.package" (alone' {dots.epi.forest = "/srv/notes";}));
     assert written "epi" "no assertion names the missing forest" (mentions "dots.epi.forest" (alone' {dots.epi.package = stub;}));
-    assert written "epi" "the window's rule or entries are there without its package" (!(hasRule full) && !(full.xdg.desktopEntries ? epi-scratch) && !(lib.elem windowStub full.home.packages));
-    assert written "epi" "the window's package is not installed" (lib.elem windowStub right.home.packages);
-    assert written "epi" "a mode has no launcher entry, or it does not start the window in kitty with app-id epi, on the forest" (right.xdg.desktopEntries.epi-scratch.exec or null == "kitty --class epi -e epi-window scratch --forest /srv/notes" && right.xdg.desktopEntries.epi-tree.exec or null == "kitty --class epi -e epi-window tree --forest /srv/notes");
-    assert written "epi" "niri has no rule for the window, or it does not float it" (hasRule right && lib.hasInfix "open-floating true" (rule right));
-    assert written "epi" "the window is not docked to the side asked for" (lib.hasInfix "relative-to=\"top-right\"" (rule right) && lib.hasInfix "relative-to=\"top-left\"" (rule left));
-    assert written "epi" "Mod+N does not open scratch, or Mod+Shift+N tree, on the forest" (keysOf right != null && lib.hasInfix "Mod+N hotkey-overlay-title=\"epi: a note (scratch)\" ${spawns "scratch"}" (keysOf right) && lib.hasInfix "Mod+Shift+N hotkey-overlay-title=\"epi: a note (tree)\" ${spawns "tree"}" (keysOf right));
-    assert written "epi" "with both keys null, niri still includes a binds file" (keysOf noKeys == null && hasRule noKeys);
-    assert written "epi" "the keys are bound without the window's package" (keysOf full == null);
-    assert written "epi" "the web window's rule, entry, key or package is there without its package" (!(web.xdg.desktopEntries ? epi-scratch) && !(full.xdg.desktopEntries ? epi-web) && webRegex full == null && keysOf full == null && !(lib.elem webStub full.home.packages) && keysOf webKeyOnly == null);
+    assert written "epi" "the web window's rule, entry, key or package is there without its package" (!(full.xdg.desktopEntries ? epi-web) && webRegex full == null && keysOf full == null && !(lib.elem webStub full.home.packages) && keysOf webKeyOnly == null);
     assert written "epi" "the web window's package is not installed" (lib.elem webStub web.home.packages);
     assert written "epi" "the web window has no launcher entry, or it does not start it with the app-id the rule matches, on the forest: ${web.xdg.desktopEntries.epi-web.exec or "none"}" (web.xdg.desktopEntries.epi-web.exec or null == "epi-window-web --app-id dev.thecathe.epi --forest /srv/notes");
     assert written "epi" "the input method is not in the launcher entry's environment: ${webIm.xdg.desktopEntries.epi-web.exec or "none"}" (webIm.xdg.desktopEntries.epi-web.exec or null == "env GTK_IM_MODULE=ibus epi-window-web --app-id dev.thecathe.epi --forest /srv/notes");
@@ -439,10 +401,10 @@ in {
     assert written "epi" "the web window's key is not the one asked for" (lib.hasInfix "Mod+Shift+E hotkey-overlay-title" (keysOf webKeyed) && !(lib.hasInfix "Mod+E " (keysOf webKeyed)));
     assert written "epi" "with the web key null, niri still includes a binds file, or the window lost its rule or entry" (keysOf webNoKey == null && webRegex webNoKey != null && web.xdg.desktopEntries ? epi-web);
     assert written "epi" "the web window's rule does not float it, or its width is not a third by default (and the width asked for otherwise)" (lib.hasInfix "open-floating true" (rule web) && lib.hasInfix "default-column-width { proportion 0.333300; }" (rule web) && lib.hasInfix "default-column-width { proportion 0.500000; }" (rule webLeft));
-    assert written "epi" "the web window is not docked to the side asked for (it shares window.side with the nvim window)" (lib.hasInfix "relative-to=\"top-right\"" (rule web) && lib.hasInfix "relative-to=\"top-left\"" (rule webLeft));
+    assert written "epi" "the web window is not docked to the side asked for (dots.epi.window.side)" (lib.hasInfix "relative-to=\"top-right\"" (rule web) && lib.hasInfix "relative-to=\"top-left\"" (rule webLeft));
     assert written "epi" "the web window's rule does not match its app-id exactly (anchored at both ends, the dot is a dot, and a test build's app-id is left alone): ${toString (webRegex web)}" (let r = webRegex web; in r != null && lib.hasPrefix "^" r && lib.hasSuffix "$" r && builtins.match r "dev.thecathe.epi" != null && builtins.match r "dev.thecathe.epi.test" == null && builtins.match r "devXthecatheXepi" == null && builtins.match r "xdev.thecathe.epi" == null);
-    assert written "epi" "the web window alone binds the nvim window's keys or floats its app-id" (!(lib.hasInfix "Mod+N" (keysOf web)) && !(hasRule web) && !(web.xdg.desktopEntries ? epi-scratch));
-    assert written "epi" "with both windows, a rule, an entry or a key of one is missing" (hasRule bothWindows && webRegex bothWindows != null && bothWindows.xdg.desktopEntries ? epi-scratch && bothWindows.xdg.desktopEntries ? epi-web && lib.hasInfix "Mod+N hotkey" (keysOf bothWindows) && lib.hasInfix "Mod+Shift+N hotkey" (keysOf bothWindows) && lib.hasInfix "Mod+E hotkey" (keysOf bothWindows));
+    assert written "epi" "the retired nvim window still has a key, a rule or an entry" (!(lib.hasInfix "Mod+N" (keysOf web)) && !(lib.hasInfix "app-id=r#\"^epi$\"#" (rule web)) && !(web.xdg.desktopEntries ? epi-scratch) && !(web.xdg.desktopEntries ? epi-tree));
+    assert written "epi" "a host that still sets the nvim window's package or keys is not told it is retired" (lib.all (o: mentions "nvim note window is retired" (alone' {dots.epi = {package = stub; forest = "/srv/notes";} // o;})) [{window.package = stub;} {window.keys.scratch = "Mod+N";} {window.keys.tree = null;}]);
     assert written "epi" "a resident window is there without being asked for: --resident, a quit key or a services row by default" (!(lib.hasInfix "--resident" (keysOf web)) && !(lib.hasInfix "--resident" web.xdg.desktopEntries.epi-web.exec) && !(lib.hasInfix "--quit" (keysOf web)) && svc web == null && !(lib.hasInfix "--quit" (keysOf webKeyed)));
     assert written "epi" "a resident window is not started with --resident, by its key or by its launcher entry: ${webResident.xdg.desktopEntries.epi-web.exec}" (lib.hasInfix ''Mod+E hotkey-overlay-title="epi: a note (window)" { spawn "epi-window-web" "--app-id" "dev.thecathe.epi" "--forest" "/srv/notes" "--resident"; }'' (keysOf webResident) && webResident.xdg.desktopEntries.epi-web.exec == "epi-window-web --app-id dev.thecathe.epi --forest /srv/notes --resident");
     assert written "epi" "the input method is not kept in front of a resident window's command" (lib.hasInfix ''{ spawn "env" "GTK_IM_MODULE=ibus" "epi-window-web" "--app-id" "dev.thecathe.epi" "--forest" "/srv/notes" "--resident"; }'' (keysOf webResidentIm));
