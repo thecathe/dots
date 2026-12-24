@@ -4,7 +4,7 @@
 # module added by hand. The README says "a host imports dots.homeModules.default";
 # this is what proves that sentence. Before the sets imported the upstream
 # modules whose options they set (DankMaterialShell, its plugin registry,
-# DankSearch, DankCalendar, stylix) it was true only through `mkNixos` and
+# DankSearch, DankCalendar, and then stylix) it was true only through `mkNixos` and
 # `mkHome`, and nothing noticed, because every host used them.
 #
 # Only derivation paths are computed (written to a file, nothing is built), so

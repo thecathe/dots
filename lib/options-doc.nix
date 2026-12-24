@@ -82,7 +82,7 @@
     else s;
 
   # Only what dots declares. Everything else in the evaluation (home-manager's and
-  # NixOS's own options, DMS's, stylix's) is documented upstream.
+  # NixOS's own options, DMS's) is documented upstream.
   onlyDots = opt:
     opt
     // {

@@ -47,12 +47,12 @@ the constructors and module sets, and hosts reuse dots' inputs, so there is a si
 Per-host manual setup steps live with the host definitions, not here.
 
 The two module sets are self-contained: they import the upstream modules whose options they set
-(DankMaterialShell and its plugin registry, DankSearch, DankCalendar, and stylix on NixOS), so each works
-in a plain home-manager or NixOS configuration without the constructors (the `module-sets-*` checks prove
-it). The one exception is stylix's home-manager module: on NixOS stylix imports it itself, so
-`homeModules.default` leaves it out, `mkHome` adds it for a standalone configuration, and without it the
-theme is skipped with a build warning. `dots.checkout` (default `~/dots`) says where the mutable working copy
-lives, which the modules that write into it (DMS settings, Claude settings, wallpaper favourites) read.
+(DankMaterialShell and its plugin registry, DankSearch, DankCalendar), so each works in a plain
+home-manager or NixOS configuration without the constructors (the `module-sets-*` checks prove it). The
+colours and fonts (console, Qt, the login screen, kitty, tmux, Firefox, ...) come from one palette and one
+font list, `dots.theme` (`features/theme`); under NixOS home-manager follows the system's.
+`dots.checkout` (default `~/dots`) says where the mutable working copy lives, which the modules that write
+into it (DMS settings, Claude settings, wallpaper favourites) read.
 
 Every area of a set has a `dots.<area>.enable` switch, so a machine leaves out what it does not want
 without `mkForce`: for example `dots.dank.enable = false;` on a laptop without the DMS shell. Most areas are on
